@@ -117,3 +117,40 @@ p {
     animation-iteration-count: 1 !important;
   }
 }
+
+/* --- Global mobile foundations (PWA-first, docs/08-PWA.md §37) ---
+ *
+ * The 2rem body padding of the interim shell leaves a 360px phone with
+ * ~296px of content width, and 15px form controls trigger iOS Safari's
+ * auto-zoom on focus. Both are fixed here, globally, because every
+ * surface — including the unstyled member sign-in/OTP flow, the most
+ * mobile-critical path — renders through this shell.
+ *
+ * Limit, recorded honestly: CSS-module inputs that set `font: inherit`
+ * (e.g. the members toolbar) still inherit the 15px base on small
+ * screens, because a class rule beats this element rule. Those modules
+ * need their own 16px rule in their surface slice; this rule covers
+ * every unstyled input, including member sign-in and OTP entry.
+ */
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+img,
+video {
+  max-width: 100%;
+  height: auto;
+}
+
+@media (max-width: 44rem) {
+  body {
+    padding: 1rem;
+  }
+
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}

@@ -1,23 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
+  mockOrganizationFindUnique,
   mockMemberFindFirst,
   mockChallengeFindFirst,
   mockChallengeCount,
   mockChallengeCreate,
   mockChallengeUpdate,
   mockChallengeUpdateMany,
+  mockExecuteRaw,
   mockSendOtp,
   mockCheckOtpRequestIpLimit,
   mockTransaction,
   mockTxExecuteRaw,
 } = vi.hoisted(() => ({
+  mockOrganizationFindUnique: vi.fn(),
   mockMemberFindFirst: vi.fn(),
   mockChallengeFindFirst: vi.fn(),
   mockChallengeCount: vi.fn(),
   mockChallengeCreate: vi.fn(),
   mockChallengeUpdate: vi.fn(),
   mockChallengeUpdateMany: vi.fn(),
+  mockExecuteRaw: vi.fn(),
   mockSendOtp: vi.fn(),
   mockCheckOtpRequestIpLimit: vi.fn(),
   mockTransaction: vi.fn(),
@@ -26,6 +30,7 @@ const {
 
 vi.mock("@/lib/server/db", () => ({
   db: {
+    organization: { findUnique: mockOrganizationFindUnique },
     member: { findFirst: mockMemberFindFirst },
     memberOtpChallenge: {
       findFirst: mockChallengeFindFirst,
@@ -34,6 +39,7 @@ vi.mock("@/lib/server/db", () => ({
       update: mockChallengeUpdate,
       updateMany: mockChallengeUpdateMany,
     },
+    $executeRaw: mockExecuteRaw,
     $transaction: mockTransaction,
   },
 }));
@@ -62,8 +68,12 @@ const TEST_OTP_SECRET = "test-otp-hmac-secret-0123456789abcdef";
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv("MEMBER_OTP_HMAC_SECRET", TEST_OTP_SECRET);
+  mockOrganizationFindUnique.mockResolvedValue({ id: ORG_ID });
   mockChallengeUpdate.mockResolvedValue({});
   mockChallengeUpdateMany.mockResolvedValue({ count: 1 });
+  // The opportunistic expired-challenge cleanup rides requestMemberOtp;
+  // in these tests it finds nothing to delete.
+  mockExecuteRaw.mockResolvedValue(0);
   mockCheckOtpRequestIpLimit.mockResolvedValue("ok");
   mockTxExecuteRaw.mockResolvedValue(1);
   mockTransaction.mockImplementation(
@@ -113,6 +123,9 @@ describe("requestMemberOtp", () => {
     expect(result).toEqual({ challengeId: CHALLENGE_ID });
     expect(mockSendOtp).toHaveBeenCalledWith(PHONE, expect.stringMatching(OTP_SHAPE));
     expect(mockChallengeCreate).toHaveBeenCalledTimes(1);
+    // The link path proves the gym exists through the member row; it
+    // never needs a separate organization lookup.
+    expect(mockOrganizationFindUnique).not.toHaveBeenCalled();
   });
 
   it("returns a synthetic challenge when rate-limited (indistinguishable from ineligible)", async () => {
@@ -173,6 +186,29 @@ describe("requestMemberOtp", () => {
     expect(mockMemberFindFirst).not.toHaveBeenCalled();
     expect(mockSendOtp).toHaveBeenCalledWith(PHONE, expect.stringMatching(OTP_SHAPE));
     expect(mockChallengeCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns a synthetic challenge for join intent when the gym does not exist, and sends nothing", async () => {
+    // Without the organization check, issuance would dispatch (and be
+    // charged for) a real SMS and then fail the challenge insert on the
+    // organization foreign key.
+    mockOrganizationFindUnique.mockResolvedValue(null);
+    mockIssuableChallenge();
+
+    const result = await requestMemberOtp({
+      organizationId: "00000000-0000-4000-8000-000000000000",
+      phoneNumber: PHONE,
+      intent: "join",
+    });
+    expect(result.challengeId).toMatch(UUID_SHAPE);
+    expect(result.challengeId).not.toBe(CHALLENGE_ID);
+    expect(mockOrganizationFindUnique).toHaveBeenCalledWith({
+      where: { id: "00000000-0000-4000-8000-000000000000" },
+      select: { id: true },
+    });
+    expect(mockMemberFindFirst).not.toHaveBeenCalled();
+    expect(mockSendOtp).not.toHaveBeenCalled();
+    expect(mockChallengeCreate).not.toHaveBeenCalled();
   });
 
   it("keeps explicit link intent on the eligibility rule for a new phone", async () => {

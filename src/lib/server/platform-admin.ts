@@ -122,6 +122,54 @@ export async function requirePlatformAdmin(): Promise<PlatformAdminContext> {
 // ---------------------------------------------------------------------------
 
 /** Thrown for invalid admin input; callers surface the message as-is. */
+/** Thrown when a gym-owner-only offer operation is attempted by anyone else. */
+export class SaasOfferAuthorizationError extends Error {
+  constructor(
+    message = "Only the gym owner can perform this offer action.",
+  ) {
+    super(message);
+    this.name = "SaasOfferAuthorizationError";
+  }
+}
+
+/**
+ * Require the actor to be the OWNER of the named organization, inside
+ * the caller's transaction: the actor's earliest membership row is read
+ * with SELECT ... FOR UPDATE and locked for the rest of the
+ * transaction, so a demotion or removal that commits first is observed
+ * here, and a revocation still in flight cannot commit until this
+ * transaction finishes. The organization ID is verified against that
+ * locked row — a caller-supplied organizationId for another gym is
+ * rejected, never trusted. A platform administrator has no gym
+ * membership row and therefore never passes this check: platform-admin
+ * access does not make anyone a gym OWNER (their offer power is
+ * reviewOffer — approve/decline — not request/accept/dismiss).
+ */
+async function requireGymOwnerInTransaction(
+  tx: Prisma.TransactionClient,
+  organizationId: string,
+  actorUserId: string,
+): Promise<void> {
+  const rows = await tx.$queryRaw<
+    { organizationId: string; role: string }[]
+  >`
+    SELECT organization_id AS "organizationId", role
+    FROM organization_memberships
+    WHERE user_id = ${actorUserId}
+    ORDER BY created_at ASC
+    LIMIT 1
+    FOR UPDATE
+  `;
+  const current = rows[0];
+  if (
+    !current ||
+    current.organizationId !== organizationId ||
+    current.role !== "OWNER"
+  ) {
+    throw new SaasOfferAuthorizationError();
+  }
+}
+
 export class PlatformAdminValidationError extends Error {
   constructor(message: string) {
     super(message);
@@ -495,6 +543,25 @@ export async function recordSaasPaymentAndActivate(
         },
       });
       if (existing) {
+        // Same key, same payment: a genuine retry replays to the
+        // original. Same key, different payment: a conflicting reuse
+        // (e.g. a token copied into a second payment form) is
+        // rejected — silently returning the original would tell the
+        // administrator the new payment was recorded when it was not.
+        if (
+          !isSameSaasPayment(existing, {
+            amount,
+            receivedAt,
+            periodStartAt,
+            periodEndAt,
+            reference,
+            notes,
+          })
+        ) {
+          throw new PlatformAdminValidationError(
+            "This idempotency key was already used with a different payment.",
+          );
+        }
         const subscription = await requireSubscriptionRow(
           tx,
           input.organizationId,
@@ -648,13 +715,16 @@ export async function extendTrial(
   });
 }
 
-interface ValidatedReactivationPayment {
+interface SaasPaymentDetails {
   amount: Prisma.Decimal;
   receivedAt: Date;
   periodStartAt: Date;
   periodEndAt: Date;
   reference: string | null;
   notes: string | null;
+}
+
+interface ValidatedReactivationPayment extends SaasPaymentDetails {
   idempotencyKey: string;
 }
 
@@ -700,13 +770,16 @@ function validateReactivationPayment(
 
 /**
  * True when a stored SaaS payment is the same payment as a validated
- * reactivation payload: same money, same received date, same covered
- * period, same reference and notes. Amounts compare as Decimals (so
- * "3000" and "3000.00" are the same amount) and dates as instants.
+ * payload: same money, same received date, same covered period, same
+ * reference and notes. Amounts compare as Decimals (so "3000" and
+ * "3000.00" are the same amount) and dates as instants. Used both for
+ * reactivation-token replay and for standalone payment idempotency:
+ * a retried submission carrying the same key but different details
+ * must be rejected, never silently answered with the original payment.
  */
-function isSameReactivationPayment(
+function isSameSaasPayment(
   existing: SaasSubscriptionPayment,
-  payment: ValidatedReactivationPayment,
+  payment: SaasPaymentDetails,
 ): boolean {
   return (
     existing.amount.toString() === payment.amount.toString() &&
@@ -774,7 +847,7 @@ async function resolveTokenReplay(
       "This idempotency key was already used for another gym.",
     );
   }
-  if (!isSameReactivationPayment(existing, payment)) {
+  if (!isSameSaasPayment(existing, payment)) {
     throw new PlatformAdminValidationError(
       "This idempotency key was already used with a different payment.",
     );
@@ -798,16 +871,26 @@ async function resolveTokenReplay(
 
 /**
  * Lift a suspension. When a valid underlying entitlement remains (live
- * trial or paid period), clearing the suspension is enough. Otherwise
- * the administrator must supply a paid period in the same call, which
- * is recorded as a payment and activated in the same transaction —
- * reactivation never silently revives an expired entitlement.
+ * trial or paid period), clearing the suspension is enough to restore
+ * access. Otherwise the administrator must supply a paid period in
+ * the same call, which is recorded as a payment and activated in the
+ * same transaction — reactivation never silently revives an expired
+ * entitlement. A payment supplied alongside a live entitlement is
+ * still recorded (it is money received, not a duplicate entitlement);
+ * only the suspension-clearing is what restores access in that case.
  *
  * Reactivation-with-payment idempotency (the same rule as the
  * standalone payment form, applied to this flow's own token):
  * - The token is mandatory when a payment is supplied; a missing,
  *   empty, or malformed token is rejected before anything is written.
  *   No server-side fallback token is minted.
+ * - A supplied payment is ALWAYS recorded when present, whether or
+ *   not a live entitlement remains underneath the suspension: the
+ *   form offers "Grant a new paid period" on every reactivation, and
+ *   dropping a filled-in payment because the trial happened to still
+ *   be live would lose a money record the administrator believed was
+ *   saved. A payment is therefore recorded first, and only then is
+ *   the suspension cleared.
  * - A retry carrying the same token and the same payment payload
  *   replays to the current state without creating a second payment —
  *   including concurrent retries. Same-token attempts serialize on a
@@ -908,12 +991,12 @@ export async function reactivateOrganization(
       const hasValidEntitlement =
         underlying === "TRIAL_ACTIVE" || underlying === "ACTIVE";
 
-      if (!hasValidEntitlement) {
-        if (!payment) {
-          throw new PlatformAdminValidationError(
-            "No valid trial or paid period remains. Provide a paid period to reactivate.",
-          );
-        }
+      if (!hasValidEntitlement && !payment) {
+        throw new PlatformAdminValidationError(
+          "No valid trial or paid period remains. Provide a paid period to reactivate.",
+        );
+      }
+      if (payment) {
         const created = await tx.saasSubscriptionPayment.create({
           data: {
             organizationId: input.organizationId,
@@ -965,7 +1048,7 @@ export async function reactivateOrganization(
         event: AUDIT_EVENT_SAAS_SUBSCRIPTION_REACTIVATED,
         targetType: "OrganizationSubscription",
         targetId: subscription.id,
-        metadata: { reason, grantedPaidPeriod: !hasValidEntitlement },
+        metadata: { reason, grantedPaidPeriod: payment !== null },
       });
       return resolveEffectiveState(updated, new Date());
     });
@@ -1113,6 +1196,9 @@ export async function requestSaasOffer(
   actorUserId: string,
 ): Promise<{ offer: SaasOfferRequest; alreadyRequested: boolean }> {
   return db.$transaction(async (tx) => {
+    // OWNER-only at the service boundary (the server action checks
+    // too, but a direct service caller must not be able to bypass it).
+    await requireGymOwnerInTransaction(tx, organizationId, actorUserId);
     const subscription = await tx.organizationSubscription.findUnique({
       where: { organizationId },
     });
@@ -1172,6 +1258,8 @@ export async function acceptSaasOffer(
   offerId: string,
 ): Promise<SaasOfferRequest> {
   return db.$transaction(async (tx) => {
+    // OWNER-only at the service boundary, same as requestSaasOffer.
+    await requireGymOwnerInTransaction(tx, organizationId, actorUserId);
     const updated = await tx.saasOfferRequest.updateMany({
       where: {
         id: offerId,
@@ -1204,11 +1292,22 @@ export async function acceptSaasOffer(
   });
 }
 
-/** Owner dismisses the final-48-hour prompt (prompt only, not the offer). */
-export async function dismissOfferPrompt(organizationId: string): Promise<void> {
-  await db.organizationSubscription.upsert({
-    where: { organizationId },
-    update: { offerPromptDismissedAt: new Date() },
-    create: { organizationId, offerPromptDismissedAt: new Date() },
+/**
+ * Owner dismisses the final-48-hour prompt (prompt only, not the offer).
+ * OWNER-only at the service boundary, like the other offer operations:
+ * the actor is required so a direct service caller cannot dismiss
+ * another gym's prompt — previously this took no actor at all.
+ */
+export async function dismissOfferPrompt(
+  organizationId: string,
+  actorUserId: string,
+): Promise<void> {
+  await db.$transaction(async (tx) => {
+    await requireGymOwnerInTransaction(tx, organizationId, actorUserId);
+    await tx.organizationSubscription.upsert({
+      where: { organizationId },
+      update: { offerPromptDismissedAt: new Date() },
+      create: { organizationId, offerPromptDismissedAt: new Date() },
+    });
   });
 }

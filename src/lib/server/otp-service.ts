@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 
 import { apiTxtProvider } from "./apitxt-provider";
 import { db } from "./db";
+import { logServerEvent } from "./logger";
 import {
   computeOtpHash,
   generateOtpCode,
@@ -52,6 +53,26 @@ export const OTP_MAX_VERIFY_ATTEMPTS = 5;
 export const OTP_MAX_REQUESTS_PER_PHONE_PER_HOUR = 5;
 /** Sends allowed per gym per rolling hour (abuse ceiling). */
 export const OTP_MAX_REQUESTS_PER_ORG_PER_HOUR = 100;
+
+/**
+ * Challenge retention, in days. Every challenge row older than this is
+ * dead by construction and safe to delete (see
+ * cleanupExpiredOtpChallenges): PENDING rows are past the 5-minute TTL,
+ * VERIFIED rows are past the 5-minute consume window linking and
+ * join-request submission enforce, and EXPIRED / SUPERSEDED / LOCKED
+ * rows are terminal. Rate-limit reads look back only one hour and the
+ * resend cooldown only at the latest row, so a 7-day cutoff cannot
+ * change any live decision. Seven days matches the rate-limit bucket
+ * retention (rate-limit.ts) — the challenge rows are the OTP audit
+ * trail for that long, no longer.
+ */
+export const OTP_CHALLENGE_RETENTION_DAYS = 7;
+/** Rows deleted per cleanup batch statement. */
+export const OTP_CHALLENGE_CLEANUP_BATCH_SIZE = 1_000;
+/** Batches per cleanup run, bounding one run's total work. */
+export const OTP_CHALLENGE_CLEANUP_MAX_BATCHES = 5;
+/** Minimum gap between opportunistic cleanup attempts, per process. */
+export const OTP_CHALLENGE_CLEANUP_INTERVAL_MS = 60 * 60_000;
 
 const ONE_HOUR_MS = 60 * 60_000;
 
@@ -322,4 +343,103 @@ export async function verifyChallenge(input: {
     }
   }
   return { verified: true, phoneNumber: challenge.phoneNumber };
+}
+
+// ---------------------------------------------------------------------------
+// Expired-challenge cleanup
+// ---------------------------------------------------------------------------
+// Before this, member_otp_challenges rows were never deleted: every OTP
+// request added a row that lived forever, while the rate-limit buckets
+// (rate-limit.ts) already had a 7-day retention. Cleanup is
+// OPPORTUNISTIC — there is no scheduler, so it rides along with OTP
+// requests (see maybeCleanupExpiredOtpChallenges, called from
+// requestMemberOtp), at most one attempt per hour per process.
+//
+// Safety properties:
+// - Only rows older than the retention cutoff are deleted. Per the
+//   retention note above, no such row can still verify, link, or
+//   affect a rate-limit decision.
+// - Every batch is a single bounded DELETE (at most
+//   OTP_CHALLENGE_CLEANUP_BATCH_SIZE rows, selected by created_at
+//   under the member_otp_challenges_created_at_idx index). A run is
+//   capped at OTP_CHALLENGE_CLEANUP_MAX_BATCHES batches. There is no
+//   unbounded delete.
+// - Concurrent cleaners are safe without a lock: the deletes target
+//   disjoint id sets by construction, and a row deleted by another
+//   cleaner simply matches zero rows for this one.
+// - Cleanup is idempotent and failure-isolated: the opportunistic
+//   wrapper never throws, so OTP issuance proceeds exactly as if
+//   cleanup had not run.
+
+/** The retention cutoff for `now`: seven days earlier, same time. */
+export function otpChallengeRetentionCutoff(now: Date): Date {
+  const cutoff = new Date(now.getTime());
+  cutoff.setUTCDate(cutoff.getUTCDate() - OTP_CHALLENGE_RETENTION_DAYS);
+  return cutoff;
+}
+
+/**
+ * Delete expired challenge rows in bounded batches. Returns what the
+ * run did. Deletes only by created_at age — status is irrelevant
+ * because every row past the cutoff is dead (see above).
+ */
+export async function cleanupExpiredOtpChallenges(input?: {
+  now?: Date;
+}): Promise<{ deleted: number; batches: number }> {
+  const cutoff = otpChallengeRetentionCutoff(input?.now ?? new Date());
+  let deleted = 0;
+  let batches = 0;
+
+  for (let i = 0; i < OTP_CHALLENGE_CLEANUP_MAX_BATCHES; i += 1) {
+    const batchDeleted = await db.$executeRaw`
+      DELETE FROM "member_otp_challenges"
+      WHERE "id" IN (
+        SELECT "id"
+        FROM "member_otp_challenges"
+        WHERE "created_at" < ${cutoff}
+        ORDER BY "created_at" ASC
+        LIMIT ${OTP_CHALLENGE_CLEANUP_BATCH_SIZE}
+      )`;
+    batches += 1;
+    deleted += batchDeleted;
+    if (batchDeleted < OTP_CHALLENGE_CLEANUP_BATCH_SIZE) {
+      break;
+    }
+  }
+  return { deleted, batches };
+}
+
+let lastOtpCleanupAttemptAtMs = 0;
+
+/**
+ * Opportunistic entry point: at most one cleanup attempt per
+ * OTP_CHALLENGE_CLEANUP_INTERVAL_MS per process (the timestamp is
+ * taken BEFORE the attempt, so a failing cleanup cannot retry on
+ * every request). Never throws — failures are logged and forgotten
+ * until the next interval.
+ */
+export async function maybeCleanupExpiredOtpChallenges(
+  now: Date = new Date(),
+): Promise<void> {
+  const nowMs = now.getTime();
+  if (nowMs - lastOtpCleanupAttemptAtMs < OTP_CHALLENGE_CLEANUP_INTERVAL_MS) {
+    return;
+  }
+  lastOtpCleanupAttemptAtMs = nowMs;
+  try {
+    const result = await cleanupExpiredOtpChallenges({ now });
+    if (result.deleted > 0) {
+      logServerEvent({
+        level: "info",
+        event: "otp_challenge_cleanup_completed",
+        boundary: "otp:request",
+      });
+    }
+  } catch {
+    logServerEvent({
+      level: "warn",
+      event: "otp_challenge_cleanup_failed",
+      boundary: "otp:request",
+    });
+  }
 }

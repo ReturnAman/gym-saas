@@ -618,6 +618,14 @@ model AttendanceSession {
 // unchanged: PENDING → VERIFIED (single-use) / EXPIRED / SUPERSEDED /
 // LOCKED, consumed exactly once by linking via consumedAt.
 //
+// Indexes follow the real query patterns (otp-service.ts): the per-gym
+// hourly issuance count reads (organization_id, created_at), and the
+// expired-challenge cleanup deletes by created_at age — both need a
+// leading column the existing (organization_id, phone_number,
+// created_at) index cannot serve. Rows older than 7 days are deleted
+// by the opportunistic cleanup (OTP_CHALLENGE_RETENTION_DAYS); no row
+// past that age can still verify, link, or affect a rate-limit read.
+//
 // There is deliberately NO Member or User foreign key: at request time the
 // phone number is discovery only (member phones are not unique within an
 // organization, and no authenticated user exists yet). Linking consumes a
@@ -655,6 +663,8 @@ model MemberOtpChallenge {
 
   @@index([organizationId])
   @@index([organizationId, phoneNumber, createdAt])
+  @@index([organizationId, createdAt])
+  @@index([createdAt])
   @@map("member_otp_challenges")
 }
 

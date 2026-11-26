@@ -5,6 +5,8 @@ import {
   formatKolkataDate,
   formatKolkataTime,
 } from "@/lib/attendance";
+import { MEMBERSHIP_STATUS_LABELS } from "@/lib/members";
+import { listMembers } from "@/lib/server/members";
 import { requireEntitledOrganizationContext } from "@/lib/server/subscriptions";
 import {
   MAX_TODAY_SESSIONS,
@@ -13,6 +15,7 @@ import {
 } from "@/lib/server/attendance";
 
 import { CheckOutAllForm, CheckOutForm } from "./check-out-form";
+import { CheckInForm } from "./check-in-form";
 import styles from "./attendance.module.css";
 
 /**
@@ -23,8 +26,19 @@ import styles from "./attendance.module.css";
  * enforced again inside listTodayAttendance; this page only gates the
  * management controls on the caller's role: OWNER/ADMIN/STAFF manage,
  * TRAINER views only.
+ *
+ * Manual check-in lives here as well as on the member detail page: staff
+ * search for a member by name or phone and check them in from the
+ * result. The search reuses the tenant-scoped member list, and members
+ * with an open session today show as already in the gym instead of a
+ * second check-in button (the service would reject the duplicate
+ * anyway — this just states it up front).
  */
-export default async function AttendancePage() {
+export default async function AttendancePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ q?: string }>;
+}) {
   const { user, membership } = await requireEntitledOrganizationContext();
   const permissions = getAttendancePermissions(membership.role);
   const today = await listTodayAttendance(user.id);
@@ -34,6 +48,15 @@ export default async function AttendancePage() {
   // (possibly bounded) displayed list, so an open session outside the
   // list still counts here and keeps the close-all control visible.
   const openCount = today.openCount;
+
+  const q = ((await searchParams).q ?? "").trim();
+  const openMemberIds = new Set(
+    sessions.filter((s) => s.checkOutAt === null).map((s) => s.memberId),
+  );
+  const checkInSearch =
+    permissions.canCheckIn && q !== ""
+      ? await listMembers(user.id, { search: q, pageSize: 10 })
+      : null;
 
   return (
     <main>
@@ -47,6 +70,59 @@ export default async function AttendancePage() {
         {formatKolkataDate(now)} · {today.totalCount}{" "}
         {today.totalCount === 1 ? "check-in" : "check-ins"} today
       </p>
+
+      {permissions.canCheckIn && (
+        <section aria-label="Check a member in">
+          <h2>Check a member in</h2>
+          <form className={styles.toolbar} method="get" role="search">
+            <input
+              type="search"
+              name="q"
+              defaultValue={q}
+              placeholder="Search name or phone"
+              aria-label="Search members to check in by name or phone"
+              className={styles.searchInput}
+            />
+            <button type="submit" className={styles.secondaryButton}>
+              Search
+            </button>
+            {q !== "" && (
+              <Link href="/app/org/attendance" className={styles.secondaryButton}>
+                Clear
+              </Link>
+            )}
+          </form>
+          {checkInSearch && checkInSearch.total === 0 && (
+            <p className={styles.empty}>
+              No members match &ldquo;{q}&rdquo;. Try a different name or
+              phone number.
+            </p>
+          )}
+          {checkInSearch && checkInSearch.total > 0 && (
+            <ul>
+              {checkInSearch.items.map((item) => (
+                <li key={item.id}>
+                  {item.name} · {item.phoneNumber}
+                  {item.membershipStatus && (
+                    <> · {MEMBERSHIP_STATUS_LABELS[item.membershipStatus]}</>
+                  )}{" "}
+                  {openMemberIds.has(item.id) ? (
+                    <span>Already in the gym</span>
+                  ) : (
+                    <CheckInForm memberId={item.id} from="gym" />
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {checkInSearch && checkInSearch.total > checkInSearch.items.length && (
+            <p className={styles.hint}>
+              Showing {checkInSearch.items.length} of {checkInSearch.total}{" "}
+              matches — narrow the search to find the right member.
+            </p>
+          )}
+        </section>
+      )}
       {today.truncated && (
         <p className={styles.hint} role="status">
           {`Showing the latest ${MAX_TODAY_SESSIONS} of ${today.totalCount} check-ins. The totals count every check-in today, including the ones not shown.`}

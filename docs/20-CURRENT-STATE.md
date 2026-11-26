@@ -1,11 +1,24 @@
 # 20 — CURRENT STATE
 
 **Project:** gym-saas
-**Version:** 0.8 (draft — pending owner approval)
-**Status:** Core feature set implemented and merged to GitHub `main`; not deployed and not ready for public launch.
-**Last Updated:** 2026-10-21
-**Baseline:** GitHub `main` @ `49e4959091200141a0015717d813d6ead16974dd`
-**Latest CI:** run `39115484351` on `49e4959` — SUCCESS (build, db-tests, db-upgrade, e2e-auth)
+**Version:** 0.9 (draft — pending owner approval)
+**Status:** Core feature set implemented on branch `integration/apitxt-member-otp` (PR #9 open, unmerged); not deployed and not ready for public launch.
+**Last Updated:** 2026-11-27 (launch-readiness sprint; uncommitted work on the branch)
+**Baseline:** branch `integration/apitxt-member-otp` @ `0bf0c08` plus uncommitted sprint work (see §4.13–4.15) and the uncommitted Phase 3 lockfile change (Next.js 16.4.5 / Prisma 7.10.1 already in the lockfile; `source-map-js` 1.2.2 / `fast-uri` 3.1.9 lockfile-only, not yet committed)
+**Latest local validation:** 2026-11-27, disposable local PostgreSQL 16 — unit 1006 passed / 154 skipped, `test:db` 198/198 passed (15 files, 18 migrations), lint 0 errors (1 pre-existing k6 warning), typecheck exit 0, Prisma valid, production build exit 0 with placeholder Clerk keys (see §6). No CI run covers the sprint tree yet; nothing is pushed, merged, or deployed.
+
+> Sprint note (2026-11-27): this revision records the launch-readiness
+> sprint on `integration/apitxt-member-otp`. Work is uncommitted by
+> design — no commit, push, merge, or deploy was authorized. Status
+> words used below: **Implemented** = code exists on the branch;
+> **Test verified** = covered by a passing automated test as recorded
+> in §6; **Staging verified** = exercised against Railway staging
+> (nothing in this document is staging verified); **Requires real
+> provider verification** = the code path needs a live external
+> service; **Requires paid service** = needs a purchase/upgrade;
+> **Blocked** = cannot proceed without an owner decision or an
+> external action. Nothing here claims a deployment, backup, or
+> provider integration that has not actually been exercised.
 
 > This revision records the migration upgrade-path test
 > (Phase B, commit `49e4959`): CI now also upgrades a seeded
@@ -180,6 +193,31 @@ pilot's expected working set) one 1,000-row batch took ~79 ms,
 and hourly runs keep the table near its seven-day working set.
 Revisit an index on `(kind, window_start)` if the table
 approaches ~1M rows or a batch scan sustains over ~250 ms.
+
+**Launch-readiness sprint fixes (2026-11-27, uncommitted, test verified
+in §6):** (1) join-intent OTP previously sent a charged SMS for a
+nonexistent gym and then failed with an unclassified Prisma error
+(500): the join path now checks the organization exists before
+issuance and returns the same synthetic `{challengeId}` for a missing
+gym; the link path is unchanged (the member row proves the gym
+exists). (2) `member_otp_challenges` rows were never deleted —
+unbounded growth; `cleanupExpiredOtpChallenges()` now deletes rows
+older than 7 days in bounded batches of 1,000 (max 5 batches/run),
+opportunistically on OTP requests with an hourly per-process guard,
+never throwing; safe by age alone (PENDING past the 5-minute TTL,
+VERIFIED past the 5-minute consume window, terminal states final,
+rate-limit reads look back 1 hour only). (3) Two missing indexes,
+proven by query patterns: `(organization_id, created_at)` for the
+per-gym hourly issuance count and `(created_at)` for the cleanup
+delete — migration `20261127120000_add_member_otp_challenge_indexes`
+(additive only). (4) `docs/otp-apitxt-activation.md` documents the
+exact final activation procedure (env vars, dashboard pre-checks,
+one authorized test SMS, delivery/app verification, safe disable by
+removing `APITXT_API_KEY`). Open: expired `member_sessions` rows
+accumulate (revoked on access only; no cleanup yet — needs the same
+retention decision, not assumed); the verify path has no per-IP
+throttle (5 attempts/challenge × 5 challenges/phone/hour = 25
+guesses/hour/phone against a 6-digit code, judged adequate).
 
 ## 4.5 Attendance (Slices 1 + 2)
 Manual staff check-in/check-out with one-open-session enforcement,
@@ -543,6 +581,61 @@ preserved untouched):
   suspended-offer, payment-idempotency, reactivation-replay, and
   cross-gym concurrency cases); production build exit 0, 31 routes
   (placeholder Clerk keys for page-data collection only).
+- **Launch-readiness sprint fixes (2026-11-27, uncommitted, unit-test
+  verified in §6):** (1) a standalone SaaS payment replay with
+  *different* payment details silently returned the original —
+  `recordSaasPaymentAndActivate` now compares amount/dates/period/
+  reference/notes via shared `isSameSaasPayment` and throws a
+  validation error on mismatch; an identical retry still replays with
+  no second row or audit. (2) Reactivation silently dropped a
+  supplied payment when a live trial remained — a supplied payment is
+  now always recorded (+ paid window + `SAAS_PAYMENT_RECORDED`
+  audit) before the suspension is cleared. (3) A dismissed offer
+  prompt reappeared on `/app/subscription` — both the org home and
+  the subscription page now use one shared `shouldShowOfferPrompt`
+  rule (window + owner + no pending/approved offer + not dismissed).
+  Left open: `updateMember` asserts entitlement only before the
+  write, with no in-transaction re-assert (unlike the other
+  mutations); offer actions enforce OWNER-only at the server-action
+  layer, not inside the service transaction — tightening that would
+  break the frozen `saas-trial-db.test.ts` fixture, which calls the
+  service with a non-member admin user, so it needs a deliberate
+  signature/test change, not a quiet fix.
+- **Pre-commit security closure (2026-11-27, uncommitted, §4.11
+  gaps above now CLOSED):** (1) `updateMember` now runs its whole
+  write inside `db.$transaction`: the actor's earliest membership
+  row is locked `FOR UPDATE` and the edit permission re-derived from
+  the locked row (the payments/staff pattern), entitlement is
+  re-asserted via `assertOperationsAllowedInTransaction`, and the
+  member lookup, validation, duplicate check, and update all run in
+  the same transaction in the same order as before. New
+  `members-update-db.test.ts` (4 tests): happy path, suspended gym
+  writes nothing, a demotion that commits while the update waits on
+  the actor lock is denied (deterministic), cross-org id is a
+  not-found. (2) Offer operations are OWNER-only at the service
+  boundary: `requestSaasOffer` / `acceptSaasOffer` /
+  `dismissOfferPrompt` now call `requireGymOwnerInTransaction`
+  first (locked earliest-membership row, role must be OWNER,
+  organization must match the caller's row); a platform
+  administrator has no gym membership and never passes — their
+  offer power remains `reviewOffer` (approve/decline) only.
+  `dismissOfferPrompt` now takes the actor's user id (it previously
+  took no actor at all); the subscription action passes it, and the
+  frozen `saas-trial-db.test.ts` fixture was updated intentionally:
+  offer tests now seed a real OWNER member, and a new role test
+  proves STAFF, ADMIN, a platform admin, and another gym's OWNER
+  are all denied request/accept/dismiss while the OWNER succeeds.
+  (3) The org home page now uses the shared `shouldShowOfferPrompt`
+  rule instead of its own inline copy — the review found the inline
+  copy had drifted from the subscription page (same outcome today,
+  a future divergence waiting to happen). Honest limit on (1): the
+  entitlement re-read is a plain read through the transaction
+  client (the shared helper's convention), so a suspension that
+  commits after that read but before the transaction commits would
+  not be observed; only the actor-lock ordering is provably serial.
+  Closing that window would mean locking the subscription row in
+  the shared helper — a change to every mutation, proposed as a
+  follow-up, not done silently here.
 
 ## 4.12 Membership renewal (implemented on branch `feature/saas-trial-subscriptions`, not yet released or deployed)
 
@@ -594,6 +687,85 @@ preserved untouched):
   or deployed; the expand migration has run only on disposable
   local databases.
 
+## 4.13 Reports and exports (new in the 2026-11-27 sprint, uncommitted)
+
+No reports or exports existed before this sprint. Now implemented
+and unit-test verified (§6), not yet DB- or staging-verified:
+
+- `src/lib/server/reports.ts`: `getReportSummary(userId, from?, to?)`
+  — org resolved from the caller's own membership; member/membership
+  counts from latest periods; revenue = confirmed payments in range
+  net of reversals; outstanding = fee − net paid via the central
+  `sumConfirmedPaymentsByMembership` funnel (claims never counted);
+  today's check-ins/open sessions (Kolkata day); pending-claim count;
+  expiring-soon + top-outstanding lists (bounded 10); zero-filled
+  daily revenue/attendance series. Range: UTC calendar days, default
+  last 30, max 366, validated. TRAINER sees member/attendance
+  figures only (`moneyVisible=false`, revenue/outstanding null,
+  payments export denied).
+- `/app/org/reports` page + CSV export route (`GET
+  ?type=members|payments|attendance&from&to`, RFC-4180 escaping,
+  `Content-Disposition: attachment`, `Cache-Control: no-store`,
+  400 validation / 403 authz / 503 DB-unavailable).
+- Owner dashboard (`/app/org/page.tsx`) is no longer a link hub: it
+  renders "Today at a glance" (total/active/expiring/expired
+  members, today's check-ins, in-gym-now, outstanding for staff
+  roles) plus a "Needs attention" section linking expiring
+  memberships and pending claims.
+- Two further journey fixes in the same pass: the members-list
+  status filter matched *any* membership period (a renewed member
+  appeared under EXPIRED); both filters now apply to the derived
+  latest period — the filtered path loads all tenant-scoped
+  candidates before paginating (known M1b gap, acceptable at pilot
+  scale, revisit past ~500 members). The attendance page had no
+  manual check-in entry; it now has a staff search with a check-in
+  per result and "Already in gym" for open sessions. Member home
+  session expiry now renders as a Kolkata date-time instead of a raw
+  ISO timestamp. Member import (UX spec §11.4) remains unbuilt.
+
+## 4.14 PWA and mobile groundwork (2026-11-27 sprint, uncommitted)
+
+- `public/manifest.webmanifest` (new; no `public/` directory existed)
+  + placeholder `public/icon.svg` (hand-drawn, no download) +
+  manifest/viewport/theme-color metadata in the root layout. 4
+  manifest tests pass. **Not installable yet:** Chrome requires
+  192px and 512px PNG icons; none exist. **No service worker
+  exists** — documented as the gap rather than adding an untested
+  one; offline writes are not supported and authenticated/tenant
+  data must never be cached without a caching review.
+- Global mobile foundations in `globals.css`: body padding 2rem →
+  1rem under 44rem, 16px form controls under 44rem (prevents iOS
+  Safari auto-zoom), responsive images. Limitation: CSS-module
+  inputs using `font: inherit` still inherit 15px on small screens;
+  those modules need their own 16px rule in their surface slice.
+  Tables already switch to cards / horizontal scroll at mobile
+  widths. The member sign-in/OTP flow is unstyled; there is no
+  shared workspace navigation (org home is a link list, not the
+  reference pill nav); the dark shell remains a per-surface port
+  per `docs/ui-design-system.md` — none of that was redesigned in
+  this sprint.
+- Health/readiness verified, no change needed: `GET /api/health`
+  is shallow liveness (200, no DB touch); `GET /api/ready` runs one
+  `SELECT 1` (200 ready / 503 generic body, correlation ID, single
+  structured log line, bounded by the 15s statement timeout).
+
+## 4.15 Deployment, backup, and OTP activation runbooks (new, 2026-11-27)
+
+- `docs/deployment-runbook.md`: build/start, full env-var table,
+  first-deploy sequence, health/readiness semantics, smoke-test
+  curl commands, rollback, and the Railway discrepancy analysis
+  (§7). Records that the repo has no `railway.json`/`nixpacks.toml`
+  (Railway uses Nixpacks defaults) and that the `Procfile`
+  `release:` line is Heroku-only and does not run on Railway —
+  `prisma migrate deploy` must be set as the Railway pre-deploy
+  command or the first deploy boots with no tables.
+- `docs/backup-restore-runbook.md`: `pg_dump --format=custom
+  --no-owner` procedure, restore drill into a disposable DB,
+  staging recovery, migration-failure recovery. Never executed
+  against a live staging database.
+- `docs/otp-apitxt-activation.md`: the exact final APITxT
+  activation procedure (§4.4).
+
 # 5. Data
 
 Twelve migrations, all covered by CI: run `39115484351` on
@@ -634,6 +806,22 @@ included in GitHub `main` via commit `ca43dc3`. CI run
 PostgreSQL 16 for db-tests and verified the upgrade path from
 the pinned previous schema with seeded-row survival. No staging
 or production database has been migrated.
+
+Five further migrations exist on branch
+`integration/apitxt-member-otp` (PR #9, unmerged) and in the
+2026-11-27 sprint tree, all applied to disposable local
+PostgreSQL 16 via `prisma migrate deploy` (18 migrations total,
+`migrate status`: up to date, §6): `20261025125054_add_saas_subscriptions`
+(§4.11), `20261030120000_add_membership_renewal_idempotency_key`
+(§4.12), `20261105120000_replace_otp_provider_session_with_hash`
+(§4.4), `20261106120000_add_rate_limit_buckets` (§4.4, M3a/M3a.1),
+and `20261127120000_add_member_otp_challenge_indexes` (sprint,
+§4.4 — two additive indexes only). The sprint tree also carries
+the uncommitted Phase 3 lockfile-only change
+(`source-map-js` 1.2.2 / `fast-uri` 3.1.9) and its
+`prisma.config.ts` `.env.local` loading fix; neither changes any
+migration. No staging or production database has been migrated
+to any of the 18.
 
 # 6. Testing and CI (verified evidence)
 
@@ -689,25 +877,97 @@ the pinned `a046fcb` schema and upgraded through all 13
 migrations with seeded-row survival asserted. The migration
 has not been applied to staging or production.
 
+**Launch-readiness sprint validation (2026-11-27, this branch +
+uncommitted sprint work, disposable local PostgreSQL 16, Node
+24.22.1 — outside the `>=22.12 <23` engine range, noted):**
+Prisma schema valid; lint 0 errors (1 pre-existing k6 warning,
+unused eslint-disable in `scripts/load/k6/lib.js`); typecheck
+exit 0; unit suite **1006 passed / 154 skipped, 0 failed** (the
+skips are the DB-gated suites); `test:db` **198/198 passed, 0
+skipped** on fresh disposable databases (15 files, 18
+migrations), verified on two separate fresh databases; production
+build exit 0 with placeholder Clerk keys (the build fails locally
+without Clerk keys — pre-existing and known: `.env.local` holds
+only `DATABASE_URL` + `APP_URL`, Clerk dev keys are absent and
+must be added by the owner; CI supplies real test-mode keys).
+Two honesty notes: (a) one earlier fresh-DB `test:db` run showed
+197/198 with the failing test unidentified (output was truncated
+before the name was captured) and was not reproduced on the two
+clean runs; (b) re-running the suite twice against the *same*
+disposable DB failed the renewal suite on a hardcoded seed phone
+(`users_phone_number_key`) — fixed in the sprint by deriving the
+seed phone from the run ID, and the renewal suite now passes 9/9
+twice on the same DB. The db-upgrade job and the Playwright
+suites were not re-run locally in this sprint (CI covers them on
+the PR; Playwright needs a real Clerk instance and browser egress
+this VM lacks).
+
+**Pre-commit security closure validation (2026-11-27, same branch +
+uncommitted tree, disposable local PostgreSQL 16):** the VM had
+replaced PostgreSQL entirely since the sprint; the package was
+reinstalled from the local `.deb` cache (all dependencies present,
+including `libllvm17t64`) and the cluster recreated, then
+`repair_local_pg.py` restored `gymsaas_dev` and re-ran the suite.
+Unit **1006 passed / 159 skipped, 0 failed** (88 files passed, 7
+skipped — the 5 extra skips are the new DB-gated tests);
+`test:db` **203/203 passed, 0 skipped** (16 files, 18 migrations)
+on a fresh disposable database; lint 0 errors (1 pre-existing k6
+warning — the one new warning found in review, an unused test
+helper parameter, was fixed, not waived); typecheck exit 0;
+`prisma migrate deploy` + `migrate status` on a separate fresh
+disposable database: 18 migrations, schema up to date, schema
+valid; production build exit 0 with placeholder Clerk keys (34
+static pages). `npm audit` remains **blocked** in this VM (audit
+endpoint error, same registry block as the sprint) — unmeasured,
+not zero. Playwright still not run locally (same reason as above).
+No CI run covers the closure tree yet.
+
 # 7. Deployment state
 
 **Nothing is deployed anywhere, and nothing has been provisioned.**
 GitHub `main` includes payment reversals through `a8f5a2c`;
 CI run `39649256109` passed all four jobs for that commit.
 The repository is host-compatible (Procfile with release-phase
-`prisma migrate deploy`, Node `20.x` engine pin, Prisma CLI in
-production dependencies — commit `1803c9b8`) but no host, database,
-domain, or environment exists. **ADR 004 is still Proposed** — no
-hosting decision has been taken. A Stage 0 staging review
-recommends Render (Singapore; managed PostgreSQL with point-in-time
-recovery) at an estimated $13/month; Heroku was assessed as
-zero-cost staging via the student credit with material backup
-limits (~24-hour recovery point, no PITR at the entry tier);
-Railway is also under consideration and its plan-gating for PITR
-is not yet verified. A production-readiness audit was completed on
-2026-10-15 against `a046fcb`; its open items are reflected in §8.
-No environment should hold real pilot data until backup and
-restore requirements are satisfied and a restore has been tested.
+`prisma migrate deploy`, Node `22.x` engine pin, Prisma CLI in
+production dependencies) but no host, database, domain, or
+environment exists. **Hosting decision (owner, 2026-10-20):
+Railway**, superseding ADR 004's Render recommendation (ADR text
+unchanged, still Proposed/Render). Constraints: monthly budget
+target ≈ $5; Singapore acceptable subject to data-residency
+requirements; staging first, synthetic data only, no production
+launch yet. Railway Postgres PITR/HA gating and retention remain
+**unverified**; estimated always-on staging $3.50–6.50/mo makes
+the $5 target borderline. A production-readiness audit was
+completed on 2026-10-15 against `a046fcb`; its open items are
+reflected in §8. No environment should hold real pilot data until
+backup and restore requirements are satisfied and a restore has
+been tested.
+
+**Railway staging (project `gym-saas-staging`) — status unknown,
+discrepancy unresolved (2026-11-27).** The goal record says the
+staged web service is configured but blocked until the Clerk keys
+are added, after which the first deployment is attempted. Two
+earlier observations conflict and cannot be reconciled from the
+evidence available: (a) external smoke tests reported
+`/api/ready`, `/api/health`, `/`, and `/sign-in` returning HTTP
+200 — if that hit staging, `/api/ready` 200 requires a live app
+process *and* a reachable DB answering `SELECT 1`; (b) a later
+Railway control-plane check reported the staging web service
+offline with no active deployment. Both can be true at different
+times (up during the smoke test, down later — crash, stopped
+service, exhausted credits, or a check against the wrong
+project/environment/service). The goal directory holds only
+`GOAL.md` — no deployment log, domain, service ID, or dashboard
+export — and the repo holds no Railway identifiers. Unresolvable
+without dashboard access; `docs/deployment-runbook.md` §7 lists
+the 6 exact checks that settle it. No login, restart, deploy, or
+upgrade was performed in this sprint. Staging preconditions before
+any deploy: Clerk dev keys in Railway variables, `prisma migrate
+deploy` set as the pre-deploy command (the Procfile release line
+does not run on Railway), `MEMBER_OTP_HMAC_SECRET` +
+`RATE_LIMIT_HASH_SECRET` provisioned, `APITXT_API_KEY` only for
+an explicitly controlled delivery test, `RATE_LIMIT_IP_MODE`
+kept at `shadow`.
 
 # 8. Known launch blockers and outstanding work
 
@@ -721,15 +981,25 @@ Supported by current repository evidence unless marked otherwise:
    configuration for the owner's selected no-DLT route, the API
    key and OTP HMAC secret (via secure configuration only), and
    one live OTP round-trip are all outstanding; until then member
-   sign-in is unverified end to end.
+   sign-in is unverified end to end. Integration code is complete
+   and mock-verified, including the sprint fixes in §4.4; the exact
+   activation procedure is now written in
+   `docs/otp-apitxt-activation.md`. One open item remains: written
+   APITxT confirmation that the system-default SMS config delivers
+   for this account when `template_id` is omitted.
 3. **Backups and restore** — no backup schedule, restore drill, or
    off-platform copy exists for any future production database;
    recovery testing is an ADR 004 requirement before real data.
+   The procedure and drill are now written
+   (`docs/backup-restore-runbook.md`) but have never been executed
+   against a live staging database. Railway managed-backup/PITR
+   plan-gating is still unverified.
 4. **Monitoring / alerting** — H3 structured logs are emitted to
    the platform log drain, but there is no log shipping, alerting,
    uptime monitoring, or error tracking; ADR 007 still Proposed
    (Sentry the leading candidate) and `SENTRY_DSN` in `.env.example`
-   is read by no code.
+   is read by no code. Optional configuration is documented in the
+   deployment runbook; no plan was purchased.
 5. **Membership renewal — Implemented on the feature branch,
    not yet released.** Renewal creates the next period as a new
    row with token-based replay protection; money and claims stay
@@ -750,37 +1020,86 @@ Supported by current repository evidence unless marked otherwise:
    payment/reversal/claim histories, and today's attendance are
    capped, with exact totals still derived from the central money
    funnel. Remaining: M1b (payment-status grouped aggregate for
-   the members list) is not started; M2 request-scoped scope
-   memoization is not started. M3a OTP rate-limiting hardening
-   (per-IP buckets in shadow mode by default, issuance
-   serialization, atomic verify attempts) is implemented on the
-   APITxT branch — see §4.4; M3b items and any rate limiting
-   beyond the OTP request path are not started. Failure logging
-   does not yet cover the member create/update, attendance,
-   settings, or onboarding actions.
+   the members list) is not started — the sprint's list-filter fix
+   (§4.13) still loads all tenant-scoped candidates before
+   paginating; M2 request-scoped scope memoization is not
+   started. M3a OTP rate-limiting hardening (per-IP buckets in
+   shadow mode by default, issuance serialization, atomic verify
+   attempts) is implemented on the APITxT branch — see §4.4; M3b
+   items and any rate limiting beyond the OTP request path are not
+   started. Failure logging does not yet cover the member
+   create/update, attendance, settings, or onboarding actions.
+   Two defense-in-depth gaps found in the sprint are **closed** in
+   the 2026-11-27 pre-commit closure (§4.11): `updateMember`
+   re-asserts entitlement and actor authority inside its
+   transaction, and offer operations enforce OWNER-only at the
+   service boundary. Residual, stated honestly: the entitlement
+   re-read is a plain read through the transaction client, so a
+   suspension committing after that read but before the transaction
+   commits would not be observed; only the actor-lock ordering is
+   provably serial. Minor review findings from the same pass:
+   the payments-export "Reversed" column totals reversals over all
+   time per payment, while the summary's daily revenue counts only
+   in-range reversals (inconsistent scope — fix or document before
+   pilot); the OTP-cleanup comment overstates concurrent-cleaner
+   disjointness (overlapping selects are possible but harmless);
+   report summary/exports load all in-range rows (unbounded within
+   the 366-day cap — acceptable at pilot scale, revisit past ~500
+   members / long ranges).
 8. **Readiness probe — Implemented and merged.** `GET /api/ready`
    runs a single `SELECT 1` on the pooled client: 200 when the
    database answers, 503 with the shared database-unavailable
    body otherwise (PR #4). `/api/health` remains a liveness
    check only and does not test database reachability.
-9. **PWA basics — Not started.** No `public/` directory, manifest,
-    or icons exist.
-10. **Gym switcher — Not started.** Staff and claims surfaces resolve
-    the actor's primary (earliest) gym only; members can belong to
-    multiple gyms but post-login gym selection is limited.
+9. **PWA basics — Partially complete (sprint, §4.14).** Manifest,
+   metadata, and a placeholder SVG icon exist; real 192px/512px
+   PNG icons and a service worker do not. Installability and any
+   offline behavior are still open.
+10. **Gym switcher — Not started (documented blocker, not
+    attempted in the sprint).** Staff and claims surfaces resolve
+    the actor's primary (earliest) gym only; members hold one
+    gym-scoped session cookie at a time. The helpers for a chooser
+    already exist (`requireOrganizationMembership`,
+    `getUserMemberships`) but have no production caller. A safe
+    slice needs decisions this sprint must not make alone: staff —
+    where the last-chosen gym persists (session/cookie/URL) and
+    what the default is after switching; member — re-OTP on switch
+    vs one token per gym (with a per-gym revocation story, since
+    logout today revokes only the current token). Both are
+    authentication-architecture changes requiring human approval
+    (repo AGENTS.md §22). The data model is left intact; no
+    identity merge or transfer was attempted.
 11. **Identity merge — Not started.** A person who is both staff and
     member temporarily has two user records by design (ADR 021).
-12. **Owner dashboard** — the organization home is a link hub; no
-    at-a-glance dues/expiry/attendance summary exists.
-13. **SaaS billing/trial — Implemented and merged.** Seven-day
-    trial with one-trial enforcement per Clerk owner identity and
-    verified phone, manual SaaS subscription payments, platform-
-    admin controls, and entitlement enforcement (PR #4; §4.11).
-    Payments are manual in V1 by design; a payment-gateway
-    integration is future work.
+12. **Owner dashboard — Done (sprint, §4.13).** The org home now
+    renders at-a-glance metrics and a needs-attention section;
+    reports live at `/app/org/reports` with CSV exports.
+13. **SaaS billing/trial — Implemented on the branch, not merged.**
+    Seven-day trial with one-trial enforcement per Clerk owner
+    identity and verified phone, manual SaaS subscription payments,
+    platform-admin controls, and entitlement enforcement (§4.11,
+    plus the three sprint fixes and the pre-commit security
+    closure: offer operations are OWNER-only at the service
+    boundary, the frozen fixture updated intentionally). Payments
+    are manual in V1 by design; a payment-gateway integration is
+    future work.
 14. **Documentation debt** — ADR 023 (staff management) and ADR 024
     (payment claims) are not written; ADR 013 and ADR 017 remain
     Proposed although their patterns are implemented.
+15. **Dependency audit — unmeasured, not zero (sprint).** `npm
+    audit` fails in this VM (403 from the registry policy), so no
+    severity counts could be produced. Lockfile versions verified
+    locally: Next 16.4.5, Prisma 7.10.1, `source-map-js` 1.2.2,
+    `fast-uri` 3.1.9, `eslint-config-next` 16.4.5 (not downgraded).
+    Re-run `npm audit` on a machine with registry access before
+    claiming any audit number; the Phase 3 lockfile change is
+    still uncommitted.
+16. **Member import — Not started.** Spec'd in UX spec §11.4; no
+    backend exists. Not invented in this sprint.
+17. **Expired member sessions accumulate.** `resolveMemberSession`
+    revokes expired rows on access only; no cleanup exists (same
+    class as the OTP-challenge gap fixed in §4.4). Needs a
+    retention decision, not assumed.
 
 # 9. Known limitations (accepted, recorded)
 
@@ -808,6 +1127,19 @@ Supported by current repository evidence unless marked otherwise:
   approval and staff member creation). A future member-creating
   path that skipped the lock would reopen the concurrent-
   duplicate race the in-transaction check now prevents.
+- The production build fails locally without Clerk keys
+  (`NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` are
+  validated at module load). This is pre-existing and known, not
+  a sprint regression: `.env.local` holds only `DATABASE_URL` +
+  `APP_URL`. The build passes with placeholder keys (sprint §6)
+  and in CI with real test-mode keys.
+- `npm audit` severity counts are unavailable from this VM
+  (registry 403); no audit number in this document should be read
+  as a clean bill of health.
+- The 60 OTP requests/IP/hour ceiling is a candidate, not
+  production-calibrated, and stays in `shadow` mode until staging
+  observations validate it (including Railway's forwarded-header
+  behavior, still unverified).
 - A VERIFIED OTP challenge carries no record of the intent it was
   issued under (§4.9); the consuming endpoints' own revalidation
   is the control, and challenge purpose-binding is deliberately
@@ -818,14 +1150,28 @@ Supported by current repository evidence unless marked otherwise:
 
 # 10. Next steps (each requires its own approval)
 
-1. Decide hosting (resolve ADR 004) and provision a Stage 0 staging
-   environment with synthetic data only; complete a timed restore
-   drill before any real data is considered.
-2. Provision the production Clerk instance and the APITxT account
-   (default SMS OTP route configured); perform one live OTP
-   round-trip.
-3. Implement membership renewal. Verify the payment-reversal
-   migration on staging after the staging environment is
-   provisioned (§4.10).
-4. Write ADR 023 and ADR 024; refresh this document after the
+1. Review the sprint + pre-commit-closure diff (40 changed/added
+   paths on `integration/apitxt-member-otp`, uncommitted) and
+   approve commit/push of the sprint work and the Phase 3 lockfile
+   change as separate steps; then PR #9 CI, merge, and staging
+   deploy.
+2. Settle the Railway discrepancy with the 6 dashboard checks in
+   `docs/deployment-runbook.md` §7; add Clerk dev keys to Railway
+   variables; set `prisma migrate deploy` as the pre-deploy
+   command; provision `MEMBER_OTP_HMAC_SECRET` +
+   `RATE_LIMIT_HASH_SECRET`; deploy the branch to staging and run
+   the runbook smoke tests.
+3. Perform one authorized live APITxT OTP round-trip per
+   `docs/otp-apitxt-activation.md` (add credits first; confirm the
+   account's default SMS route in writing); observe shadow-mode IP
+   rate-limit data before considering `enforce`.
+4. Execute the first `pg_dump` + restore drill against staging
+   per `docs/backup-restore-runbook.md`; verify Railway
+   managed-backup/PITR plan-gating against the $5 budget target.
+5. Decide the multi-gym switching design (§8 item 10) before any
+   chooser implementation; decide the member-session retention
+   rule (§8 item 17).
+6. Provision the production Clerk instance and domain when ready;
+   re-run `npm audit` on a machine with registry access.
+7. Write ADR 023 and ADR 024; refresh this document after the
    deployment decision lands.

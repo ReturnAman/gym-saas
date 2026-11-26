@@ -169,10 +169,17 @@ describe.skipIf(!RUN)("renewMembership (database)", () => {
 
   it("restarts an expired member today and restores self check-in", async () => {
     const { orgId, ownerUserId } = await seedOrg("expired");
+    // RUN_ID-derived, not hardcoded: a fixed number collides on the
+    // `users_phone_number_key` unique when the suite is re-run against
+    // the same database (the runner normally uses a fresh disposable DB,
+    // but a re-run must not fail on leftover seed data).
+    const memberPhone = `+91${String(
+      9000000000 + (parseInt(RUN_ID.slice(0, 6), 16) % 99999999),
+    )}`;
     const memberUser = await db.user.create({
       data: {
         clerkUserId: `clerk_renew_member_${RUN_ID}_${nextSeq()}`,
-        phoneNumber: "+919812345678",
+        phoneNumber: memberPhone,
       },
     });
     const { memberId } = await seedMember(orgId, {

@@ -17,6 +17,7 @@ import {
   OtpRateLimitError,
   OtpVerificationError,
   issueChallenge,
+  maybeCleanupExpiredOtpChallenges,
   verifyChallenge,
 } from "./otp-service";
 import { checkOtpRequestIpLimit } from "./rate-limit";
@@ -95,7 +96,29 @@ export async function requestMemberOtp(input: {
     }
   }
 
-  if (input.intent !== "join") {
+  // Opportunistic expired-challenge cleanup (otp-service.ts): at most
+  // one attempt per hour per process, never throws, never blocks
+  // issuance — it rides this request the way bucket cleanup rides the
+  // IP check above.
+  await maybeCleanupExpiredOtpChallenges();
+
+  if (input.intent === "join") {
+    // A join-intent request for a gym that does not exist must not
+    // reach issuance: the provider send happens before the challenge
+    // insert inside issueChallenge, so without this check a bogus
+    // organization id would dispatch (and be charged for) a real SMS
+    // and then fail the challenge insert on the organization foreign
+    // key, surfacing a 500. A missing gym folds into the same
+    // synthetic response as ineligibility — it reveals nothing, since
+    // a join link for a real gym is public by design.
+    const organization = await db.organization.findUnique({
+      where: { id: input.organizationId },
+      select: { id: true },
+    });
+    if (!organization) {
+      return { challengeId: randomUUID() };
+    }
+  } else {
     const member = await db.member.findFirst({
       where: { organizationId: input.organizationId, phoneNumber },
       select: { id: true },

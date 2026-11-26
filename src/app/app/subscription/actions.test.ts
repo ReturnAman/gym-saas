@@ -64,7 +64,7 @@ describe("dismissOfferPromptAction", () => {
     await expect(dismissOfferPromptAction()).rejects.toThrow(
       "NEXT_REDIRECT:/app/org",
     );
-    expect(mockDismissOfferPrompt).toHaveBeenCalledWith("org-1");
+    expect(mockDismissOfferPrompt).toHaveBeenCalledWith("org-1", "user-1");
     expect(mockDismissOfferPrompt).toHaveBeenCalledTimes(1);
   });
 

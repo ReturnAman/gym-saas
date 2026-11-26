@@ -15,11 +15,13 @@ import {
 import { createOrganizationWithSubscription } from "@/lib/server/organizations";
 import {
   acceptSaasOffer,
+  dismissOfferPrompt,
   extendTrial,
   reactivateOrganization,
   recordSaasPaymentAndActivate,
   requestSaasOffer,
   reviewOffer,
+  SaasOfferAuthorizationError,
   suspendOrganization,
   type PlatformAdminContext,
 } from "@/lib/server/platform-admin";
@@ -117,6 +119,24 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
       });
       createdUserIds.push(user.id);
       return user;
+    }
+
+    /**
+     * A gym member of the given role for an existing org. Used by the
+     * offer tests: request/accept/dismiss are OWNER-only at the service
+     * boundary, so the actor must hold a real membership — the
+     * platform-admin user (adminUserId) deliberately has none.
+     */
+    async function seedGymMember(
+      orgId: string,
+      tag: string,
+      role: "OWNER" | "ADMIN" | "STAFF",
+    ) {
+      const user = await seedUser(`saas-gym-${tag}-${suffix}`);
+      await db.organizationMembership.create({
+        data: { userId: user.id, organizationId: orgId, role },
+      });
+      return user.id;
     }
 
     async function seedOrgWithSubscription(overrides: {
@@ -769,9 +789,13 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
       const { org } = await seedOrgWithSubscription({
         trialEndsAt: new Date(Date.now() + 24 * 60 * 60_000),
       });
-      const first = await requestSaasOffer(org.id, adminUserId);
+      // Offer operations are OWNER-only at the service boundary, so
+      // the actor is the gym's OWNER — not the platform-admin user,
+      // who holds no membership (see the role test below).
+      const ownerUserId = await seedGymMember(org.id, "offer-owner", "OWNER");
+      const first = await requestSaasOffer(org.id, ownerUserId);
       expect(first.alreadyRequested).toBe(false);
-      const second = await requestSaasOffer(org.id, adminUserId);
+      const second = await requestSaasOffer(org.id, ownerUserId);
       expect(second.alreadyRequested).toBe(true);
       expect(second.offer.id).toBe(first.offer.id);
       expect(
@@ -803,14 +827,19 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
       });
       expect(approved.status).toBe("APPROVED");
       expect(approved.discountPercent).toBe(10);
-      const accepted = await acceptSaasOffer(org.id, adminUserId, approved.id);
+      const accepted = await acceptSaasOffer(org.id, ownerUserId, approved.id);
       expect(accepted.status).toBe("ACCEPTED");
 
       const { org: earlyOrg } = await seedOrgWithSubscription({
         trialEndsAt: new Date(Date.now() + 5 * 24 * 60 * 60_000),
       });
+      const earlyOwnerUserId = await seedGymMember(
+        earlyOrg.id,
+        "offer-early-owner",
+        "OWNER",
+      );
       await expect(
-        requestSaasOffer(earlyOrg.id, adminUserId),
+        requestSaasOffer(earlyOrg.id, earlyOwnerUserId),
       ).rejects.toThrow("final 48 hours");
     });
 
@@ -819,14 +848,115 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
         trialEndsAt: new Date(Date.now() + 24 * 60 * 60_000),
         suspendedAt: new Date(),
       });
+      const ownerUserId = await seedGymMember(
+        org.id,
+        "offer-suspended-owner",
+        "OWNER",
+      );
       await expect(
-        requestSaasOffer(org.id, adminUserId),
+        requestSaasOffer(org.id, ownerUserId),
       ).rejects.toThrow("while the gym is suspended");
       expect(
         await db.saasOfferRequest.count({
           where: { organizationId: org.id },
         }),
       ).toBe(0);
+    });
+
+    it("offer operations require the gym OWNER at the service boundary", async () => {
+      const { org } = await seedOrgWithSubscription({
+        trialEndsAt: new Date(Date.now() + 24 * 60 * 60_000),
+      });
+      const ownerUserId = await seedGymMember(org.id, "role-owner", "OWNER");
+      const adminUserIdForGym = await seedGymMember(org.id, "role-admin", "ADMIN");
+      const staffUserId = await seedGymMember(org.id, "role-staff", "STAFF");
+      const { org: otherOrg } = await seedOrgWithSubscription({
+        trialEndsAt: new Date(Date.now() + 24 * 60 * 60_000),
+      });
+      const otherOwnerUserId = await seedGymMember(
+        otherOrg.id,
+        "role-other-owner",
+        "OWNER",
+      );
+
+      async function offerCount() {
+        return db.saasOfferRequest.count({
+          where: { organizationId: org.id },
+        });
+      }
+
+      // Request: STAFF and ADMIN are not the gym OWNER, the platform
+      // administrator holds no gym membership at all, and another
+      // gym's OWNER is not this gym's OWNER. None of them may request.
+      await expect(
+        requestSaasOffer(org.id, staffUserId),
+      ).rejects.toBeInstanceOf(SaasOfferAuthorizationError);
+      await expect(
+        requestSaasOffer(org.id, adminUserIdForGym),
+      ).rejects.toBeInstanceOf(SaasOfferAuthorizationError);
+      await expect(
+        requestSaasOffer(org.id, adminUserId),
+      ).rejects.toBeInstanceOf(SaasOfferAuthorizationError);
+      await expect(
+        requestSaasOffer(org.id, otherOwnerUserId),
+      ).rejects.toBeInstanceOf(SaasOfferAuthorizationError);
+      expect(await offerCount()).toBe(0);
+
+      // The OWNER can request; the platform admin then approves.
+      const { offer } = await requestSaasOffer(org.id, ownerUserId);
+      expect(await offerCount()).toBe(1);
+      const approved = await reviewOffer(admin, {
+        offerId: offer.id,
+        decision: "APPROVED",
+        discountPercent: "10",
+        offerExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60_000)
+          .toISOString()
+          .slice(0, 10),
+      });
+      expect(approved.status).toBe("APPROVED");
+
+      // Accept: same role boundary. A denied accept leaves the offer
+      // APPROVED for the next attempt.
+      await expect(
+        acceptSaasOffer(org.id, staffUserId, offer.id),
+      ).rejects.toBeInstanceOf(SaasOfferAuthorizationError);
+      await expect(
+        acceptSaasOffer(org.id, adminUserIdForGym, offer.id),
+      ).rejects.toBeInstanceOf(SaasOfferAuthorizationError);
+      await expect(
+        acceptSaasOffer(org.id, adminUserId, offer.id),
+      ).rejects.toBeInstanceOf(SaasOfferAuthorizationError);
+      await expect(
+        acceptSaasOffer(org.id, otherOwnerUserId, offer.id),
+      ).rejects.toBeInstanceOf(SaasOfferAuthorizationError);
+      expect(
+        (await db.saasOfferRequest.findUniqueOrThrow({ where: { id: offer.id } }))
+          .status,
+      ).toBe("APPROVED");
+      const accepted = await acceptSaasOffer(org.id, ownerUserId, offer.id);
+      expect(accepted.status).toBe("ACCEPTED");
+
+      // Dismiss: same role boundary; a denied dismiss leaves the
+      // prompt undismissed.
+      async function dismissedAt() {
+        const subscription = await db.organizationSubscription.findUniqueOrThrow({
+          where: { organizationId: org.id },
+        });
+        return subscription.offerPromptDismissedAt;
+      }
+      expect(await dismissedAt()).toBeNull();
+      await expect(
+        dismissOfferPrompt(org.id, staffUserId),
+      ).rejects.toBeInstanceOf(SaasOfferAuthorizationError);
+      await expect(
+        dismissOfferPrompt(org.id, adminUserIdForGym),
+      ).rejects.toBeInstanceOf(SaasOfferAuthorizationError);
+      await expect(
+        dismissOfferPrompt(org.id, adminUserId),
+      ).rejects.toBeInstanceOf(SaasOfferAuthorizationError);
+      expect(await dismissedAt()).toBeNull();
+      await dismissOfferPrompt(org.id, ownerUserId);
+      expect(await dismissedAt()).not.toBeNull();
     });
   },
 );

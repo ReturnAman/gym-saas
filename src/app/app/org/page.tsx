@@ -1,9 +1,11 @@
 import Link from "next/link";
 
+import { formatInr } from "@/lib/members";
+import { getReportSummary } from "@/lib/server/reports";
 import {
   getOwnerSubscriptionView,
-  isInOfferWindow,
   requireEntitledOrganizationContext,
+  shouldShowOfferPrompt,
   trialRemainingMs,
 } from "@/lib/server/subscriptions";
 import {
@@ -35,28 +37,33 @@ const dateFormat = new Intl.DateTimeFormat("en-IN", {
 });
 
 export default async function OrganizationPage() {
-  const { organization, membership } =
+  const { organization, membership, user } =
     await requireEntitledOrganizationContext();
-  const view = await getOwnerSubscriptionView(organization.id);
+  const [view, report] = await Promise.all([
+    getOwnerSubscriptionView(organization.id),
+    getReportSummary(user.id),
+  ]);
   const { subscription, state } = view;
   const now = new Date();
   const remaining = trialRemainingMs(subscription, now);
   const remainingDays =
     remaining === null ? null : Math.floor(remaining / (24 * 60 * 60_000));
-  const inOfferWindow = isInOfferWindow(subscription, now);
   const pendingOffer = view.offers.find(
     (offer) => offer.status === "REQUESTED",
   );
   const approvedOffer = view.offers.find(
     (offer) => offer.status === "APPROVED",
   );
-  const promptDismissed = !!subscription?.offerPromptDismissedAt;
-  const showOfferPrompt =
-    inOfferWindow &&
-    !pendingOffer &&
-    !approvedOffer &&
-    !promptDismissed &&
-    membership.role === "OWNER";
+  // One shared rule with /app/subscription (shouldShowOfferPrompt):
+  // window + no pending/approved offer + not dismissed + OWNER. The
+  // prompt used to be computed inline here and drifted from the
+  // subscription page — a dismissed prompt reappeared there.
+  const showOfferPrompt = shouldShowOfferPrompt(
+    subscription,
+    view.offers,
+    membership.role === "OWNER",
+    now,
+  );
 
   return (
     <main>
@@ -115,6 +122,64 @@ export default async function OrganizationPage() {
         </section>
       )}
 
+      <section aria-label="Today at a glance">
+        <h2>Today at a glance</h2>
+        {report.members.total === 0 ? (
+          <p>
+            No members yet.{" "}
+            <Link href="/app/org/members/new">Add your first member</Link>{" "}
+            to start tracking attendance and payments.
+          </p>
+        ) : (
+          <>
+            <p>
+              {report.members.total} member
+              {report.members.total === 1 ? "" : "s"} ·{" "}
+              {report.members.active} active · {report.members.expiring}{" "}
+              expiring within 7 days · {report.members.expired} expired
+            </p>
+            <p>
+              {report.today.checkIns} check-in
+              {report.today.checkIns === 1 ? "" : "s"} today ·{" "}
+              {report.today.openSessions} in the gym now
+            </p>
+            {report.moneyVisible && report.outstanding && (
+              <p>
+                Outstanding: {formatInr(report.outstanding.totalPaise)} from{" "}
+                {report.outstanding.membersWithOutstanding} member
+                {report.outstanding.membersWithOutstanding === 1 ? "" : "s"}
+              </p>
+            )}
+          </>
+        )}
+      </section>
+
+      {(report.members.expiring > 0 || report.pendingClaims > 0) && (
+        <section aria-label="Needs attention">
+          <h2>Needs attention</h2>
+          {report.members.expiring > 0 && (
+            <p>
+              <Link href="/app/org/members?status=EXPIRING">
+                {report.members.expiring} membership
+                {report.members.expiring === 1 ? "" : "s"} expiring soon
+              </Link>{" "}
+              — renew from the member page.
+            </p>
+          )}
+          {report.pendingClaims > 0 && (
+            <p>
+              <Link href="/app/org/payment-claims">
+                {report.pendingClaims} payment claim
+                {report.pendingClaims === 1 ? "" : "s"} awaiting verification
+              </Link>
+            </p>
+          )}
+        </section>
+      )}
+
+      <p>
+        <Link href="/app/org/reports">Reports</Link>
+      </p>
       <p>
         <Link href="/app/org/members">Members</Link>
       </p>

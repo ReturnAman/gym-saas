@@ -62,7 +62,7 @@ export default async function MemberPage() {
         <dt>Role</dt>
         <dd>{membership.role}</dd>
         <dt>Session expires</dt>
-        <dd>{session.expiresAt.toISOString()}</dd>
+        <dd>{formatKolkataDateTime(session.expiresAt.toISOString())}</dd>
       </dl>
       <h2>Attendance</h2>
       {openSession && (

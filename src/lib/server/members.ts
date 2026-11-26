@@ -3,7 +3,6 @@ import "server-only";
 import { Prisma, type Role } from "@prisma/client";
 
 import {
-  MEMBERSHIP_EXPIRING_WITHIN_DAYS,
   MemberValidationError,
   PLAN_LABELS,
   deriveMembershipPayments,
@@ -12,7 +11,6 @@ import {
   deriveRenewalStartDate,
   isMembershipPlan,
   parseDateInput,
-  startOfUtcDay,
   validateFee,
   validateMemberInput,
   validateName,
@@ -206,27 +204,18 @@ const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 100;
 
 /**
- * Build the membership sub-filter for the derived membership status.
- * Payment status cannot be expressed as a membership column filter — it
- * derives from SUM(confirmed payments) — so listMembers applies it after
- * loading the payment sums (see below).
+ * Membership and payment status both derive from the member's LATEST
+ * membership (status from its expiry date, payment status from the net
+ * confirmed sum against it) — no column filter can express either. The
+ * previous implementation filtered membership status with
+ * `memberships: { some: ... }`, which matched ANY period: a member with
+ * an expired old period and an active renewed period appeared in the
+ * EXPIRED filter. Both filters are therefore applied after loading the
+ * payment sums, on the derived latest-period item (same pattern the
+ * payment-status filter already used). Cost: the filtered path loads
+ * every tenant-scoped candidate before paginating (the known M1b gap —
+ * a grouped aggregate would fix it); totals stay exact.
  */
-function membershipSubFilter(
-  membershipStatus: MembershipStatus | undefined,
-): Prisma.MembershipWhereInput | undefined {
-  if (!membershipStatus) return undefined;
-  const today = startOfUtcDay(new Date());
-  if (membershipStatus === "EXPIRED") {
-    return { expiryDate: { lt: today } };
-  }
-  if (membershipStatus === "EXPIRING") {
-    const horizon = new Date(
-      today.getTime() + MEMBERSHIP_EXPIRING_WITHIN_DAYS * 86_400_000,
-    );
-    return { expiryDate: { gte: today, lte: horizon } };
-  }
-  return { expiryDate: { gte: today } };
-}
 
 type MemberWithLatestMembership = Prisma.MemberGetPayload<{
   include: { memberships: true };
@@ -294,8 +283,6 @@ export async function listMembers(
   );
   const search = (filters.search ?? "").trim();
 
-  const membershipFilter = membershipSubFilter(filters.membershipStatus);
-
   const where: Prisma.MemberWhereInput = { organizationId: scope.organizationId };
   // MEMBER role: own record only (linked at OTP onboarding via userId).
   if (scope.role === "MEMBER") {
@@ -307,19 +294,16 @@ export async function listMembers(
       { phoneNumber: { contains: search } },
     ];
   }
-  if (membershipFilter) {
-    where.memberships = { some: membershipFilter };
-  }
 
   const includeLatest = {
     memberships: { orderBy: { createdAt: "desc" as const }, take: 1 },
   };
 
-  // Payment status derives from SUM(confirmed payments), which no column
-  // filter can express: when it is requested, load the tenant-scoped
-  // candidates with their payment sums, derive each status, filter, and
-  // paginate the filtered result — totals stay exact.
-  if (filters.paymentStatus) {
+  // Membership and payment status both derive from the latest period:
+  // when either is requested, load the tenant-scoped candidates with
+  // their payment sums, derive each status from the latest membership,
+  // filter, and paginate the filtered result — totals stay exact.
+  if (filters.paymentStatus || filters.membershipStatus) {
     const candidates = await db.member.findMany({
       where,
       orderBy: { createdAt: "desc" },
@@ -331,7 +315,13 @@ export async function listMembers(
     );
     const matching = candidates
       .map((member) => toListItem(member, sums))
-      .filter((item) => item.paymentStatus === filters.paymentStatus);
+      .filter(
+        (item) =>
+          (filters.membershipStatus === undefined ||
+            item.membershipStatus === filters.membershipStatus) &&
+          (filters.paymentStatus === undefined ||
+            item.paymentStatus === filters.paymentStatus),
+      );
     const total = matching.length;
     return {
       items: matching.slice((page - 1) * pageSize, page * pageSize),
@@ -705,6 +695,48 @@ export interface UpdateMemberInput {
  * silently alter historical meaning. Renewals/changes to terms arrive as
  * separate operations in later slices.
  */
+interface LockedEditorMembership {
+  organizationId: string;
+  role: Role;
+}
+
+/**
+ * Re-derive the editor's authority inside the update transaction, under
+ * a lock on their own membership row (the payments.ts / staff.ts
+ * revalidation pattern). resolveScope's earlier check is only a fast
+ * path: between it and this transaction the actor may have been demoted
+ * or removed, and a revoked actor must not edit a member. The lock also
+ * serializes against the revocation itself — deleting the membership
+ * needs this row — so the two linearize instead of racing.
+ *
+ * The row selected is exactly resolveScope's: the actor's earliest
+ * organization membership (getPrimaryMembership's ordering).
+ */
+async function revalidateEditorInTransaction(
+  tx: Prisma.TransactionClient,
+  scope: MemberScope,
+): Promise<void> {
+  const rows = await tx.$queryRaw<LockedEditorMembership[]>`
+    SELECT organization_id AS "organizationId", role
+    FROM organization_memberships
+    WHERE user_id = ${scope.userId}
+    ORDER BY created_at ASC
+    LIMIT 1
+    FOR UPDATE
+  `;
+  const current = rows[0];
+  if (!current || current.organizationId !== scope.organizationId) {
+    throw new MemberAuthorizationError(
+      "Your access changed while you were working. Refresh and try again.",
+    );
+  }
+  if (!getMemberPermissions(current.role).canEdit) {
+    throw new MemberAuthorizationError(
+      "You do not have permission to edit members.",
+    );
+  }
+}
+
 export async function updateMember(
   userId: string,
   memberId: string,
@@ -719,29 +751,41 @@ export async function updateMember(
   }
   await assertOperationsAllowed(scope.organizationId);
 
-  const member = await db.member.findFirst({
-    where: { id: memberId, organizationId: scope.organizationId },
-    select: { id: true },
-  });
-  if (!member) {
-    throw new MemberNotFoundError();
-  }
+  await db.$transaction(async (tx) => {
+    // Re-check actor authority (locked row, role re-derived) and
+    // entitlement inside the transaction: a demotion/removal or a gym
+    // suspension landing between the pre-checks above and this write
+    // must not edit. The member lookup, validation, and duplicate
+    // check run in the same transaction, in the same order as before,
+    // so their observable precedence is unchanged.
+    await revalidateEditorInTransaction(tx, scope);
+    await assertOperationsAllowedInTransaction(tx, scope.organizationId);
 
-  const name = validateName(input.name);
-  const phoneNumber = validatePhoneNumber(input.phoneNumber);
+    const member = await tx.member.findFirst({
+      where: { id: memberId, organizationId: scope.organizationId },
+      select: { id: true },
+    });
+    if (!member) {
+      throw new MemberNotFoundError();
+    }
 
-  const duplicates = await findDuplicatePhones(
-    scope.organizationId,
-    phoneNumber,
-    member.id,
-  );
-  if (duplicates.length > 0 && !opts.allowDuplicate) {
-    throw new MemberDuplicateError(duplicates);
-  }
+    const name = validateName(input.name);
+    const phoneNumber = validatePhoneNumber(input.phoneNumber);
 
-  await db.member.update({
-    where: { id: member.id },
-    data: { name, phoneNumber },
+    const duplicates = await findDuplicatePhones(
+      scope.organizationId,
+      phoneNumber,
+      member.id,
+      tx,
+    );
+    if (duplicates.length > 0 && !opts.allowDuplicate) {
+      throw new MemberDuplicateError(duplicates);
+    }
+
+    await tx.member.update({
+      where: { id: member.id },
+      data: { name, phoneNumber },
+    });
   });
 }
 

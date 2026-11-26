@@ -5,6 +5,7 @@ const {
   mockChallengeCount,
   mockChallengeCreate,
   mockChallengeUpdateMany,
+  mockExecuteRaw,
   mockTxExecuteRaw,
   mockTransaction,
   mockSendOtp,
@@ -13,6 +14,7 @@ const {
   mockChallengeCount: vi.fn(),
   mockChallengeCreate: vi.fn(),
   mockChallengeUpdateMany: vi.fn(),
+  mockExecuteRaw: vi.fn(),
   mockTxExecuteRaw: vi.fn(),
   mockTransaction: vi.fn(),
   mockSendOtp: vi.fn(),
@@ -26,20 +28,30 @@ vi.mock("@/lib/server/db", () => ({
       create: mockChallengeCreate,
       updateMany: mockChallengeUpdateMany,
     },
+    $executeRaw: mockExecuteRaw,
     $transaction: mockTransaction,
   },
+}));
+
+vi.mock("@/lib/server/logger", () => ({
+  logServerEvent: vi.fn(),
 }));
 
 vi.mock("@/lib/server/apitxt-provider", () => ({
   apiTxtProvider: { sendOtp: mockSendOtp },
 }));
 
+import { logServerEvent } from "@/lib/server/logger";
 import { computeOtpHash } from "@/lib/server/otp-crypto";
 import {
+  OTP_CHALLENGE_CLEANUP_MAX_BATCHES,
   OTP_MAX_VERIFY_ATTEMPTS,
   OtpRateLimitError,
   OtpVerificationError,
+  cleanupExpiredOtpChallenges,
   issueChallenge,
+  maybeCleanupExpiredOtpChallenges,
+  otpChallengeRetentionCutoff,
   verifyChallenge,
 } from "@/lib/server/otp-service";
 import { SmsProviderError } from "@/lib/server/sms-provider";
@@ -83,6 +95,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv("MEMBER_OTP_HMAC_SECRET", SECRET);
   mockChallengeUpdateMany.mockResolvedValue({ count: 1 });
+  mockExecuteRaw.mockResolvedValue(0);
   mockTxExecuteRaw.mockResolvedValue(1);
   // The transaction mock runs the callback against the same mocked
   // challenge surface the assertions inspect.
@@ -387,5 +400,106 @@ describe("verifyChallenge", () => {
     expect((error as SmsProviderError).code).toBe("NOT_CONFIGURED");
     // No attempt consumed and no state change on a configuration failure.
     expect(mockChallengeUpdateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("otpChallengeRetentionCutoff", () => {
+  it("is seven days before now, at the same time of day", () => {
+    expect(otpChallengeRetentionCutoff(new Date("2026-11-27T12:00:00.000Z"))).toEqual(
+      new Date("2026-11-20T12:00:00.000Z"),
+    );
+  });
+});
+
+describe("cleanupExpiredOtpChallenges", () => {
+  it("deletes only rows older than the cutoff, in one batch when few match", async () => {
+    mockExecuteRaw.mockResolvedValue(3);
+
+    const result = await cleanupExpiredOtpChallenges({
+      now: new Date("2026-11-27T12:00:00.000Z"),
+    });
+
+    expect(result).toEqual({ deleted: 3, batches: 1 });
+    expect(mockExecuteRaw).toHaveBeenCalledTimes(1);
+    const sql = (mockExecuteRaw.mock.calls[0]?.[0] as TemplateStringsArray).join("?");
+    expect(sql).toContain('DELETE FROM "member_otp_challenges"');
+    expect(sql).toContain('"created_at" <');
+    expect(sql).toContain("LIMIT");
+    // The cutoff bound to the query is the 7-day retention cutoff.
+    const values = mockExecuteRaw.mock.calls[0]?.slice(1) as unknown[];
+    expect(values[0]).toEqual(new Date("2026-11-20T12:00:00.000Z"));
+    expect(values[1]).toBe(1_000);
+  });
+
+  it("keeps deleting full batches until a short batch ends the run", async () => {
+    mockExecuteRaw
+      .mockResolvedValueOnce(1_000)
+      .mockResolvedValueOnce(1_000)
+      .mockResolvedValueOnce(250);
+
+    const result = await cleanupExpiredOtpChallenges({
+      now: new Date("2026-11-27T12:00:00.000Z"),
+    });
+
+    expect(result).toEqual({ deleted: 2_250, batches: 3 });
+    expect(mockExecuteRaw).toHaveBeenCalledTimes(3);
+  });
+
+  it("caps one run at the maximum batch count", async () => {
+    mockExecuteRaw.mockResolvedValue(1_000);
+
+    const result = await cleanupExpiredOtpChallenges({
+      now: new Date("2026-11-27T12:00:00.000Z"),
+    });
+
+    expect(result).toEqual({
+      deleted: 1_000 * OTP_CHALLENGE_CLEANUP_MAX_BATCHES,
+      batches: OTP_CHALLENGE_CLEANUP_MAX_BATCHES,
+    });
+    expect(mockExecuteRaw).toHaveBeenCalledTimes(OTP_CHALLENGE_CLEANUP_MAX_BATCHES);
+  });
+});
+
+describe("maybeCleanupExpiredOtpChallenges", () => {
+  // The hourly guard is module-level, so each test here uses its own
+  // far-apart base time instead of sharing one.
+  it("runs at most once per hour per process", async () => {
+    const t0 = new Date("2026-11-27T00:00:00.000Z");
+    mockExecuteRaw.mockResolvedValue(2);
+
+    await maybeCleanupExpiredOtpChallenges(t0);
+    await maybeCleanupExpiredOtpChallenges(new Date(t0.getTime() + 30 * 60_000));
+    expect(mockExecuteRaw).toHaveBeenCalledTimes(1);
+
+    await maybeCleanupExpiredOtpChallenges(new Date(t0.getTime() + 61 * 60_000));
+    expect(mockExecuteRaw).toHaveBeenCalledTimes(2);
+  });
+
+  it("logs completion when rows were deleted and stays silent when none were", async () => {
+    const t0 = new Date("2026-12-01T00:00:00.000Z");
+    mockExecuteRaw.mockResolvedValue(5);
+    await maybeCleanupExpiredOtpChallenges(t0);
+    expect(logServerEvent).toHaveBeenCalledWith({
+      level: "info",
+      event: "otp_challenge_cleanup_completed",
+      boundary: "otp:request",
+    });
+
+    vi.clearAllMocks();
+    mockExecuteRaw.mockResolvedValue(0);
+    await maybeCleanupExpiredOtpChallenges(new Date(t0.getTime() + 61 * 60_000));
+    expect(logServerEvent).not.toHaveBeenCalled();
+  });
+
+  it("never throws: a failing cleanup is logged and forgotten", async () => {
+    const t0 = new Date("2026-12-02T00:00:00.000Z");
+    mockExecuteRaw.mockRejectedValue(new Error("database down"));
+
+    await expect(maybeCleanupExpiredOtpChallenges(t0)).resolves.toBeUndefined();
+    expect(logServerEvent).toHaveBeenCalledWith({
+      level: "warn",
+      event: "otp_challenge_cleanup_failed",
+      boundary: "otp:request",
+    });
   });
 });

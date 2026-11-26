@@ -164,6 +164,25 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
       return { org, subscription };
     }
 
+    /**
+     * A paid period that ends in the future at the moment the test runs.
+     * The old fixed calendar dates read EXPIRED once the period end
+     * passed, even though the payment logic is correct — so every test
+     * asserting ACTIVE after a payment failed from that date on.
+     * Dates are UTC calendar days, matching parseCalendarDate.
+     */
+    function paidPeriod() {
+      const start = new Date();
+      start.setUTCHours(0, 0, 0, 0);
+      const end = new Date(start.getTime() + 30 * 24 * 60 * 60_000);
+      const day = (date: Date) => date.toISOString().slice(0, 10);
+      return {
+        receivedAt: day(start),
+        periodStartAt: day(start),
+        periodEndAt: day(end),
+      };
+    }
+
     beforeAll(async () => {
       await db.$queryRaw`SELECT 1`;
       const adminUser = await seedUser(`saas-admin-${suffix}`);
@@ -394,12 +413,11 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
 
     it("records a SaaS payment atomically with entitlement and audit, without touching member payments", async () => {
       const { org } = await seedOrgWithSubscription({});
+      const period = paidPeriod();
       const { payment, state } = await recordSaasPaymentAndActivate(admin, {
         organizationId: org.id,
         amount: "4999.50",
-        receivedAt: "2026-10-20",
-        periodStartAt: "2026-10-20",
-        periodEndAt: "2026-11-19",
+        ...period,
         reference: "UTR-TEST-1",
         notes: "test payment",
         idempotencyKey: `test-pay-${suffix}`,
@@ -410,7 +428,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
         where: { organizationId: org.id },
       });
       expect(subscription.paidThroughAt!.toISOString()).toBe(
-        "2026-11-19T00:00:00.000Z",
+        `${period.periodEndAt}T00:00:00.000Z`,
       );
       const audit = await db.auditLog.findFirst({
         where: {
@@ -425,9 +443,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
         recordSaasPaymentAndActivate(admin, {
           organizationId: org.id,
           amount: "10.999",
-          receivedAt: "2026-10-20",
-          periodStartAt: "2026-10-20",
-          periodEndAt: "2026-11-19",
+          ...paidPeriod(),
         }),
       ).rejects.toThrow();
       expect(
@@ -441,18 +457,14 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
         recordSaasPaymentAndActivate(admin, {
           organizationId: org.id,
           amount: "100.00",
-          receivedAt: "2026-10-20",
-          periodStartAt: "2026-10-20",
-          periodEndAt: "2026-11-19",
+          ...paidPeriod(),
         }),
       ).rejects.toThrow("Idempotency key is required");
       await expect(
         recordSaasPaymentAndActivate(admin, {
           organizationId: org.id,
           amount: "100.00",
-          receivedAt: "2026-10-20",
-          periodStartAt: "2026-10-20",
-          periodEndAt: "2026-11-19",
+          ...paidPeriod(),
           idempotencyKey: "",
         }),
       ).rejects.toThrow("Idempotency key is required");
@@ -501,9 +513,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
         payment: {
           organizationId: bareOrg.id,
           amount: "3000",
-          receivedAt: "2026-10-20",
-          periodStartAt: "2026-10-20",
-          periodEndAt: "2026-11-19",
+          ...paidPeriod(),
           idempotencyKey: `test-reactivate-${suffix}`,
         },
       });
@@ -520,9 +530,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
       const payload = {
         organizationId: org.id,
         amount: "3000",
-        receivedAt: "2026-10-20",
-        periodStartAt: "2026-10-20",
-        periodEndAt: "2026-11-19",
+        ...paidPeriod(),
         idempotencyKey: token,
       };
       const first = await reactivateOrganization(admin, {
@@ -555,9 +563,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
         payment: {
           organizationId: org.id,
           amount: "3000",
-          receivedAt: "2026-10-20",
-          periodStartAt: "2026-10-20",
-          periodEndAt: "2026-11-19",
+          ...paidPeriod(),
           idempotencyKey: token,
         },
       });
@@ -572,9 +578,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
           payment: {
             organizationId: org.id,
             amount: "4000",
-            receivedAt: "2026-10-20",
-            periodStartAt: "2026-10-20",
-            periodEndAt: "2026-11-19",
+            ...paidPeriod(),
             idempotencyKey: token,
           },
         }),
@@ -597,9 +601,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
       const token = `test-reactivate-crossorg-${suffix}`;
       const payload = {
         amount: "3000",
-        receivedAt: "2026-10-20",
-        periodStartAt: "2026-10-20",
-        periodEndAt: "2026-11-19",
+        ...paidPeriod(),
         idempotencyKey: token,
       };
       await reactivateOrganization(admin, {
@@ -637,9 +639,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
       const payload = {
         organizationId: org.id,
         amount: "3000",
-        receivedAt: "2026-10-20",
-        periodStartAt: "2026-10-20",
-        periodEndAt: "2026-11-19",
+        ...paidPeriod(),
         idempotencyKey: `test-reactivate-stale-${suffix}`,
       };
       await reactivateOrganization(admin, {
@@ -676,9 +676,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
       const payload = {
         organizationId: org.id,
         amount: "3000",
-        receivedAt: "2026-10-20",
-        periodStartAt: "2026-10-20",
-        periodEndAt: "2026-11-19",
+        ...paidPeriod(),
         idempotencyKey: `test-reactivate-race-${suffix}`,
       };
       const [first, second] = await Promise.all([
@@ -714,9 +712,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
       const token = `test-reactivate-xgym-${suffix}`;
       const payload = {
         amount: "3000",
-        receivedAt: "2026-10-20",
-        periodStartAt: "2026-10-20",
-        periodEndAt: "2026-11-19",
+        ...paidPeriod(),
         idempotencyKey: token,
       };
       // Both attempts carry the same token: the token lock serializes
@@ -822,7 +818,9 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
         offerId: first.offer.id,
         decision: "APPROVED",
         discountPercent: "10",
-        offerExpiresAt: "2026-12-01",
+        offerExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60_000)
+          .toISOString()
+          .slice(0, 10),
         agreedAmount: "4499.55",
       });
       expect(approved.status).toBe("APPROVED");

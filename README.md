@@ -50,7 +50,7 @@ Key docs: [AI context](AI_CONTEXT.md) · [Agent operating manual](AGENTS.md) ·
 
 ## Quickstart
 
-Prerequisites: Node.js 20+ and a PostgreSQL database.
+Prerequisites: Node.js 22.12 or later (below 23 — see `engines` in `package.json`, and CI uses Node 22) and a PostgreSQL database.
 
 ```bash
 git clone <repo-url> gym-saas

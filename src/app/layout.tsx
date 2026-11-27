@@ -13,6 +13,8 @@ export const metadata: Metadata = {
   },
   icons: {
     icon: "/icon.svg",
+    // iOS home-screen icon: the 192px PNG (iOS expects 180px and scales).
+    apple: "/icons/icon-192.png",
   },
 };
 

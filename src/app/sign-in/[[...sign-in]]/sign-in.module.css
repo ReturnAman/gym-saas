@@ -1,0 +1,368 @@
+/* Sign-in styles, dark-only.
+ *
+ * integration/landing-sign-in (323dece) carried a light sage base plus an
+ * unconditional dark override that won at equal specificity, so the light
+ * rules were dead code for every color they set. This file keeps only the
+ * effective dark rules, token-converted, with the layout and typography
+ * untouched. Rendered output matches the 323dece dark rendering.
+ *
+ * The Clerk <SignIn /> widget itself is unchanged (no props); only its
+ * surrounding shell and the :global restyles below are the app's. */
+.page {
+  /* Escape the interim global shell (body padding and the 42rem main
+     column in src/app/globals.css) so this surface runs full-bleed.
+     It cannot be removed here: the interim shell still governs every
+     surface, and only the shared-shell slice (Slice 3) replaces it.
+     Mobile value tracks globals.css, where body padding drops to 1rem
+     under 44rem; -2rem there would push the page 1rem past the
+     viewport on each side. */
+  max-width: none;
+  margin: -2rem;
+  min-height: 100vh;
+  overflow: hidden;
+  background: var(--canvas);
+  color: var(--ink);
+}
+@media (max-width: 44rem) {
+  .page {
+    margin: -1rem;
+  }
+}
+/* Scoped version of the design's focus treatment (the Stage 0 global
+   :focus-visible rule lands with the shell slices). */
+.page :focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 3px;
+}
+
+.header {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+  padding: 22px clamp(20px, 5vw, 72px);
+  border-bottom: 1px solid var(--line);
+  background: var(--canvas);
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.brand > span {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--lime);
+  color: var(--canvas);
+  font-size: 1.05rem;
+  font-weight: 950;
+}
+
+.brand strong {
+  display: grid;
+  font-size: 1.12rem;
+  line-height: 1.1;
+  letter-spacing: -0.06em;
+}
+
+.brand small {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 0.5rem;
+  letter-spacing: 0.16em;
+}
+
+.backLink {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.authLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 440px);
+  align-items: center;
+  gap: clamp(40px, 9vw, 130px);
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: clamp(46px, 7vw, 94px) clamp(20px, 5vw, 50px) 90px;
+}
+
+.intro {
+  position: relative;
+  isolation: isolate;
+  min-width: 0;
+  padding: 0 0 35px;
+}
+
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  color: var(--muted);
+  font-size: 0.63rem;
+  font-weight: 900;
+  letter-spacing: 0.15em;
+}
+
+.eyebrow i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--lime);
+  box-shadow: 0 0 0 4px rgba(184, 241, 117, 0.1);
+}
+
+.intro h1 {
+  position: relative;
+  z-index: 1;
+  margin: 24px 0 18px;
+  color: var(--ink);
+  font-size: clamp(3.4rem, 6.5vw, 5.5rem);
+  font-weight: 790;
+  letter-spacing: -0.09em;
+  line-height: 0.97;
+}
+
+.intro h1 em {
+  color: var(--lime);
+  font-style: normal;
+}
+
+.intro > p {
+  position: relative;
+  z-index: 1;
+  max-width: 470px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1.8;
+}
+
+.benefitList {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: 14px;
+  margin-top: 30px;
+}
+
+.benefitList > span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+  font-weight: 670;
+}
+
+.benefitList b {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--forest);
+  color: var(--lime);
+  font-size: 0.68rem;
+}
+
+.decor {
+  position: absolute;
+  z-index: -1;
+  right: -40px;
+  bottom: -45px;
+  display: grid;
+  width: 180px;
+  height: 180px;
+  place-items: center;
+  border: 1px solid var(--forest);
+  border-radius: 50%;
+  color: rgba(184, 241, 117, 0.1);
+}
+
+.decor::before,
+.decor::after {
+  position: absolute;
+  inset: 17px;
+  border: 1px solid var(--forest);
+  border-radius: 50%;
+  content: "";
+}
+
+.decor::after {
+  inset: 39px;
+  border-color: var(--forest);
+}
+
+.decor > span {
+  font-size: 8rem;
+  font-weight: 950;
+  letter-spacing: -0.15em;
+}
+
+.decor > span > span {
+  color: rgba(184, 241, 117, 0.2);
+}
+
+.authCard {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  padding: clamp(24px, 3vw, 34px);
+  border: 1px solid var(--line);
+  border-radius: 17px;
+  background: var(--surface);
+  box-shadow: 0 25px 70px rgba(0, 0, 0, 0.3);
+}
+
+.authCardHeader > span {
+  color: var(--muted);
+  font-size: 0.59rem;
+  font-weight: 900;
+  letter-spacing: 0.16em;
+}
+
+.authCardHeader h2 {
+  margin: 9px 0 5px;
+  color: var(--ink);
+  font-size: 1.55rem;
+  letter-spacing: -0.065em;
+}
+
+.authCardHeader p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.77rem;
+  line-height: 1.6;
+}
+
+.clerkMount {
+  margin-top: 22px;
+  color: var(--ink);
+}
+
+.authFootnote {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 18px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.67rem;
+  font-weight: 600;
+}
+
+.authFootnote span {
+  color: var(--lime);
+}
+
+@media (max-width: 850px) {
+  .authLayout {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 560px;
+    gap: 24px;
+    padding-top: 35px;
+  }
+  .intro {
+    padding-bottom: 0;
+  }
+  .intro h1 {
+    font-size: clamp(3.3rem, 10vw, 4.7rem);
+  }
+  .intro > p {
+    max-width: 530px;
+    font-size: 0.9rem;
+  }
+  .benefitList {
+    grid-template-columns: 1fr;
+    gap: 9px;
+    margin-top: 20px;
+  }
+  .decor {
+    right: -42px;
+    bottom: -100px;
+    opacity: 0.55;
+  }
+}
+
+@media (max-width: 460px) {
+  .header {
+    padding: 16px 17px;
+  }
+  .brand > span {
+    width: 34px;
+    height: 34px;
+  }
+  .backLink {
+    font-size: 0.68rem;
+  }
+  .authLayout {
+    padding: 34px 15px 45px;
+  }
+  .authCard {
+    padding: 20px 16px;
+    border-radius: 18px;
+  }
+}
+
+/* 16px Clerk inputs on small screens: iOS Safari auto-zooms on focus
+   below 16px, and the global 16px rule does not reach Clerk's classes. */
+@media (max-width: 44rem) {
+  .clerkMount :global(.cl-formFieldInput) {
+    font-size: 16px;
+  }
+}
+
+/* Clerk sign-in widget follows the same black/lime visual language.
+   These :global restyles only recolor Clerk's own markup; the widget's
+   behaviour is Clerk-owned and untouched. */
+.clerkMount :global(.cl-rootBox),
+.clerkMount :global(.cl-card),
+.clerkMount :global(.cl-main),
+.clerkMount :global(.cl-footer) {
+  background: transparent;
+  color: var(--ink);
+  box-shadow: none;
+}
+.clerkMount :global(.cl-headerTitle),
+.clerkMount :global(.cl-headerSubtitle),
+.clerkMount :global(.cl-formFieldLabel),
+.clerkMount :global(.cl-dividerText),
+.clerkMount :global(.cl-footerActionText) {
+  color: var(--ink);
+}
+.clerkMount :global(.cl-formFieldInput) {
+  background: var(--surface-soft);
+  border-color: var(--line);
+  color: var(--ink);
+}
+.clerkMount :global(.cl-formButtonPrimary) {
+  background: var(--lime);
+  color: var(--canvas);
+  box-shadow: none;
+}
+/* Same hover brightening as the landing primary CTA, kept on the token. */
+.clerkMount :global(.cl-formButtonPrimary:hover) {
+  background: var(--lime);
+  filter: brightness(1.07);
+}
+.clerkMount :global(.cl-footerActionLink),
+.clerkMount :global(.cl-identityPreviewEditButton) {
+  color: var(--lime);
+}
+.clerkMount :global(.cl-dividerLine) {
+  background: var(--line);
+}

@@ -303,6 +303,63 @@ describe("exports", () => {
     expect(lines[1]).toContain("3500.00");
   });
 
+  it("exports members without money columns and without payment status for TRAINER", async () => {
+    mockRoleScope("TRAINER");
+    mockMemberFindMany.mockResolvedValue([
+      memberRow({
+        id: "m-1",
+        name: "Sharma, Rahul",
+        expiry: new Date(Date.UTC(2027, 0, 1)),
+        membershipId: "membership-m-1",
+      }),
+    ]);
+    mockPaymentGroupBy.mockResolvedValue([
+      { membershipId: "membership-m-1", _sum: { amount: new Prisma.Decimal("2500") } },
+    ]);
+    const result = await exportMembersCsv(USER_ID);
+    expect(result.filename).toMatch(/^members-\d{4}-\d{2}-\d{2}\.csv$/);
+    const lines = result.csv.split("\r\n");
+    expect(lines[0]).toBe(
+      "Name,Phone,Plan,Start date,Expiry date,Membership status",
+    );
+    expect(lines[1]).toContain('"Sharma, Rahul"');
+    expect(lines[1]).not.toContain("2500.00");
+    expect(lines[1]).not.toContain("3500.00");
+    expect(lines[1]).not.toContain("6000.00");
+    expect(result.csv).not.toContain("Fee (INR)");
+    expect(result.csv).not.toContain("Paid (INR)");
+    expect(result.csv).not.toContain("Outstanding (INR)");
+    // No payment-status label or value anywhere in the file.
+    expect(result.csv).not.toContain("Payment status");
+    expect(result.csv).not.toContain("PARTIALLY_PAID");
+    expect(result.csv).not.toContain("PAID");
+  });
+
+  it("exports members with payment status and money columns for ADMIN and STAFF", async () => {
+    for (const role of ["ADMIN", "STAFF"] as const) {
+      mockRoleScope(role);
+      mockMemberFindMany.mockResolvedValue([
+        memberRow({
+          id: "m-1",
+          name: "Sharma, Rahul",
+          expiry: new Date(Date.UTC(2027, 0, 1)),
+          membershipId: "membership-m-1",
+        }),
+      ]);
+      mockPaymentGroupBy.mockResolvedValue([
+        { membershipId: "membership-m-1", _sum: { amount: new Prisma.Decimal("2500") } },
+      ]);
+      const result = await exportMembersCsv(USER_ID);
+      const lines = result.csv.split("\r\n");
+      expect(lines[0]).toBe(
+        "Name,Phone,Plan,Start date,Expiry date,Membership status,Payment status,Fee (INR),Paid (INR),Outstanding (INR)",
+      );
+      expect(lines[1]).toContain("PARTIALLY_PAID");
+      expect(lines[1]).toContain("2500.00");
+      expect(lines[1]).toContain("3500.00");
+    }
+  });
+
   it("denies the payments export to TRAINER", async () => {
     mockRoleScope("TRAINER");
     await expect(exportPaymentsCsv(USER_ID, "2026-11-01", "2026-11-27", NOW)).rejects.toThrow(

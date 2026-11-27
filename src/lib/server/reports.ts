@@ -483,6 +483,14 @@ export async function exportMembersCsv(userId: string): Promise<ExportResult> {
       "You do not have permission to export members.",
     );
   }
+  // TRAINER may export the non-financial member list, but the money
+  // columns and the payment-status column are omitted server-side —
+  // the values never reach the download. The payments export stays
+  // denied to TRAINER entirely (exportPaymentsCsv).
+  const moneyVisible = canViewMoneyReports(scope.role);
+  const moneyHeaders = moneyVisible
+    ? ["Fee (INR)", "Paid (INR)", "Outstanding (INR)"]
+    : [];
   const members = await db.member.findMany({
     where: { organizationId: scope.organizationId },
     orderBy: { createdAt: "desc" },
@@ -497,7 +505,16 @@ export async function exportMembersCsv(userId: string): Promise<ExportResult> {
   const rows = members.map((member) => {
     const latest = member.memberships[0];
     if (!latest) {
-      return [member.name, member.phoneNumber, "", "", "", "", "", "", "", ""];
+      return [
+        member.name,
+        member.phoneNumber,
+        "",
+        "",
+        "",
+        "",
+        ...(moneyVisible ? [""] : []),
+        ...moneyHeaders.map(() => ""),
+      ];
     }
     const feePaise = decimalToPaise(latest.fee);
     const { paidPaise, outstandingPaise } = deriveMembershipPayments(
@@ -511,17 +528,21 @@ export async function exportMembersCsv(userId: string): Promise<ExportResult> {
       toDateString(latest.startDate),
       toDateString(latest.expiryDate),
       deriveMembershipStatus(latest.expiryDate),
-      derivePaymentStatus(feePaise, paidPaise),
-      paiseToRupees(feePaise),
-      paiseToRupees(paidPaise),
-      paiseToRupees(outstandingPaise),
+      ...(moneyVisible ? [derivePaymentStatus(feePaise, paidPaise)] : []),
+      ...(moneyVisible
+        ? [
+            paiseToRupees(feePaise),
+            paiseToRupees(paidPaise),
+            paiseToRupees(outstandingPaise),
+          ]
+        : []),
     ];
   });
   const today = toDateString(new Date());
   return {
     filename: `members-${today}.csv`,
     csv: buildCsv(
-      ["Name", "Phone", "Plan", "Start date", "Expiry date", "Membership status", "Payment status", "Fee (INR)", "Paid (INR)", "Outstanding (INR)"],
+      ["Name", "Phone", "Plan", "Start date", "Expiry date", "Membership status", ...(moneyVisible ? ["Payment status"] : []), ...moneyHeaders],
       rows,
     ),
   };

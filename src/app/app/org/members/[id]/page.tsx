@@ -27,6 +27,7 @@ import {
   type PaymentClaimView,
 } from "@/lib/server/payment-claims";
 import { PAYMENT_HISTORY_LIMIT } from "@/lib/server/payments";
+import { canViewMoneyReports } from "@/lib/server/reports";
 import {
   MEMBERSHIP_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
@@ -104,9 +105,11 @@ async function loadClaimHistory(
  *
  * Sections: Member, Membership, Renew membership, Financial, Past
  * memberships, Payment claims, Attendance. Renew membership renders
- * only for OWNER/ADMIN/STAFF with a current membership; Past
- * memberships is the read-only history of earlier periods, each with
- * its own payments and balance. Payment claims (C3-S3) is a read-only history of the payments this
+ * only for OWNER/ADMIN/STAFF with a current membership; the
+ * Financial and Past memberships sections are money-only and hidden
+ * from TRAINER (see moneyVisible below). Past memberships is the
+ * read-only history of earlier periods, each with its own payments
+ * and balance. Payment claims (C3-S3) is a read-only history of the payments this
  * member has reported, shown only to roles that may verify claims;
  * decisions are made in the claim review queue, never here. Attendance
  * (Slice 1) shows the member's current open session or a staff check-in
@@ -153,6 +156,12 @@ export default async function MemberDetailPage({
   const claimHistory = canVerifyPaymentClaim(orgMembership.role)
     ? await loadClaimHistory(user.id, detail.id)
     : null;
+  // TRAINER sees no money: the Financial section and the Past
+  // memberships section are entirely financial, so they render only
+  // for roles that may view money reports (OWNER / ADMIN / STAFF).
+  // The claims section is already hidden from TRAINER above —
+  // claimHistory is null for roles that cannot verify claims.
+  const moneyVisible = canViewMoneyReports(orgMembership.role);
 
   return (
     <main>
@@ -222,6 +231,7 @@ export default async function MemberDetailPage({
             </section>
           )}
 
+        {moneyVisible && (
         <section className={styles.section} aria-label="Financial">
           <h2>Financial</h2>
           {membership ? (
@@ -395,8 +405,9 @@ export default async function MemberDetailPage({
             <p className={styles.empty}>No financial records.</p>
           )}
         </section>
+        )}
 
-        {detail.pastMemberships.length > 0 && (
+        {moneyVisible && detail.pastMemberships.length > 0 && (
           <section className={styles.section} aria-label="Past memberships">
             <h2>Past memberships</h2>
             <p className={styles.hint}>

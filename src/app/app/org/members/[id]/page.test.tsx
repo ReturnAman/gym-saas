@@ -263,9 +263,12 @@ describe("member detail — claim history section (C3-S3)", () => {
     expect(html).not.toContain("Payment claims");
     expect(html).not.toContain("Awaiting verification");
     expect(mockListClaimsForMember).not.toHaveBeenCalled();
-    // The rest of the page is unaffected.
+    // The rest of the page is unaffected — except money, which
+    // TRAINER never sees (see "TRAINER financial visibility").
     expect(html).toContain("Asha Rao");
-    expect(html).toContain("Financial");
+    expect(html).toContain("Membership");
+    expect(html).toContain("Attendance");
+    expect(html).not.toContain("Financial");
   });
 
   it("a service denial hides the section without breaking the page", async () => {
@@ -287,6 +290,60 @@ describe("member detail — claim history section (C3-S3)", () => {
     expect(html).toContain("No payments recorded yet.");
     expect(html).toContain("Attendance");
     expect(html).toContain("Back to members");
+  });
+});
+
+describe("member detail — TRAINER financial visibility", () => {
+  const TRAINER_PERMISSIONS: MemberDetail["permissions"] = {
+    canView: true,
+    canCreate: false,
+    canEdit: false,
+    canRecordPayment: false,
+    canReversePayment: false,
+    canRenewMembership: false,
+  };
+
+  it("hides the Financial section and every amount from TRAINER", async () => {
+    mockGetMemberDetail.mockResolvedValue({
+      ...DETAIL,
+      permissions: TRAINER_PERMISSIONS,
+    });
+    const html = normalize(await renderDetail("TRAINER"));
+    expect(html).not.toContain("Financial");
+    expect(html).not.toContain("₹1,000"); // fee
+    expect(html).not.toContain("₹500"); // paid
+    expect(html).not.toContain("Payment history");
+    expect(html).not.toContain("Reversals");
+    expect(html).not.toContain("Record payment");
+    expect(html).not.toContain("Renew membership form");
+    // Non-financial sections stay.
+    expect(html).toContain("Asha Rao");
+    expect(html).toContain("9000000021");
+    expect(html).toContain("Membership");
+    expect(html).toContain("Monthly");
+    expect(html).toContain("Attendance");
+    expect(html).toContain("Back to members");
+  });
+
+  it("hides past memberships and their amounts from TRAINER", async () => {
+    mockGetMemberDetail.mockResolvedValue({
+      ...DETAIL_WITH_PAST,
+      permissions: TRAINER_PERMISSIONS,
+    });
+    const html = normalize(await renderDetail("TRAINER"));
+    expect(html).not.toContain("Past memberships");
+    expect(html).not.toContain("₹2,500");
+    expect(html).not.toContain("UTR-PAST-1");
+  });
+
+  it("keeps the Financial section and past periods for STAFF", async () => {
+    mockGetMemberDetail.mockResolvedValue(DETAIL_WITH_PAST);
+    const html = normalize(await renderDetail("STAFF"));
+    expect(html).toContain("Financial");
+    expect(html).toContain("₹1,000");
+    expect(html).toContain("₹500");
+    expect(html).toContain("Past memberships");
+    expect(html).toContain("₹2,500");
   });
 });
 

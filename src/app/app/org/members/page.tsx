@@ -5,6 +5,7 @@ import {
   getMemberPermissions,
   listMembers,
 } from "@/lib/server/members";
+import { canViewMoneyReports } from "@/lib/server/reports";
 import {
   MEMBERSHIP_STATUS_LABELS,
   PAYMENT_STATUS_LABELS,
@@ -72,6 +73,11 @@ export default async function MembersPage({
 }) {
   const { user, membership } = await requireEntitledOrganizationContext();
   const permissions = getMemberPermissions(membership.role);
+  // TRAINER sees no money and no payment status: the Outstanding and
+  // Payment columns (table and mobile cards) and the payment filter
+  // render only for roles that may view money reports
+  // (OWNER / ADMIN / STAFF).
+  const moneyVisible = canViewMoneyReports(membership.role);
 
   const params = await searchParams;
   const q = (params.q ?? "").trim();
@@ -80,11 +86,15 @@ export default async function MembersPage({
   )
     ? (params.status as MembershipStatus)
     : undefined;
-  const paymentStatus = PAYMENT_STATUS_VALUES.includes(
+  const requestedPaymentStatus = PAYMENT_STATUS_VALUES.includes(
     params.payment as PaymentStatus,
   )
     ? (params.payment as PaymentStatus)
     : undefined;
+  // TRAINER cannot see payment status at all: the filter below is
+  // hidden, and a payment value in the URL is ignored, so it cannot
+  // be used to partition members by payment state.
+  const paymentStatus = moneyVisible ? requestedPaymentStatus : undefined;
   const page = Math.max(1, Number.parseInt(params.page ?? "1", 10) || 1);
   const hasFilters = q !== "" || membershipStatus !== undefined || paymentStatus !== undefined;
 
@@ -160,19 +170,21 @@ export default async function MembersPage({
                 </option>
               ))}
             </select>
-            <select
-              name="payment"
-              defaultValue={paymentStatus ?? ""}
-              aria-label="Filter by payment status"
-              className={styles.select}
-            >
-              <option value="">All payments</option>
-              {PAYMENT_STATUS_VALUES.map((status) => (
-                <option key={status} value={status}>
-                  {PAYMENT_STATUS_LABELS[status]}
-                </option>
-              ))}
-            </select>
+            {moneyVisible && (
+              <select
+                name="payment"
+                defaultValue={paymentStatus ?? ""}
+                aria-label="Filter by payment status"
+                className={styles.select}
+              >
+                <option value="">All payments</option>
+                {PAYMENT_STATUS_VALUES.map((status) => (
+                  <option key={status} value={status}>
+                    {PAYMENT_STATUS_LABELS[status]}
+                  </option>
+                ))}
+              </select>
+            )}
             <button type="submit" className={styles.secondaryButton}>
               Filter
             </button>
@@ -207,8 +219,8 @@ export default async function MembersPage({
                       <th scope="col">Status</th>
                       <th scope="col">Plan</th>
                       <th scope="col">Expiry</th>
-                      <th scope="col">Payment</th>
-                      <th scope="col">Outstanding</th>
+                      {moneyVisible && <th scope="col">Payment</th>}
+                      {moneyVisible && <th scope="col">Outstanding</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -240,20 +252,24 @@ export default async function MembersPage({
                             <span className={styles.empty}>—</span>
                           )}
                         </td>
-                        <td>
-                          {item.paymentStatus ? (
-                            <span className={paymentBadgeClass(item.paymentStatus)}>
-                              {PAYMENT_STATUS_LABELS[item.paymentStatus]}
-                            </span>
-                          ) : (
-                            <span className={styles.empty}>—</span>
-                          )}
-                        </td>
-                        <td>
-                          {item.outstandingPaise !== null
-                            ? formatInr(item.outstandingPaise)
-                            : <span className={styles.empty}>—</span>}
-                        </td>
+                        {moneyVisible && (
+                          <td>
+                            {item.paymentStatus ? (
+                              <span className={paymentBadgeClass(item.paymentStatus)}>
+                                {PAYMENT_STATUS_LABELS[item.paymentStatus]}
+                              </span>
+                            ) : (
+                              <span className={styles.empty}>—</span>
+                            )}
+                          </td>
+                        )}
+                        {moneyVisible && (
+                          <td>
+                            {item.outstandingPaise !== null
+                              ? formatInr(item.outstandingPaise)
+                              : <span className={styles.empty}>—</span>}
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -285,16 +301,19 @@ export default async function MembersPage({
                         <span>Expires {item.expiryDate.split("-").reverse().join("/")}</span>
                       )}
                     </p>
-                    <p className={styles.cardMeta}>
-                      {item.paymentStatus && (
-                        <span className={paymentBadgeClass(item.paymentStatus)}>
-                          {PAYMENT_STATUS_LABELS[item.paymentStatus]}
-                        </span>
-                      )}
-                      {item.outstandingPaise !== null && item.outstandingPaise > 0 && (
-                        <span>Outstanding {formatInr(item.outstandingPaise)}</span>
-                      )}
-                    </p>
+                    {moneyVisible && (
+                      <p className={styles.cardMeta}>
+                        {item.paymentStatus && (
+                          <span className={paymentBadgeClass(item.paymentStatus)}>
+                            {PAYMENT_STATUS_LABELS[item.paymentStatus]}
+                          </span>
+                        )}
+                        {item.outstandingPaise !== null &&
+                          item.outstandingPaise > 0 && (
+                            <span>Outstanding {formatInr(item.outstandingPaise)}</span>
+                          )}
+                      </p>
+                    )}
                   </li>
                 ))}
               </ul>

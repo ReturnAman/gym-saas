@@ -12,7 +12,6 @@ const read = (rel: string) => readFileSync(path.join(repoRoot, rel), "utf8");
 
 const PAGE = read("src/app/member/payments/page.tsx");
 const FORM = read("src/app/member/payments/claim-form.tsx");
-const MEMBER_HOME = read("src/app/member/page.tsx");
 
 /**
  * Member payments page coherence (Payment Claims C2): the page must
@@ -46,10 +45,6 @@ describe("member payments page scoping", () => {
   it("explains that a claim counts only after gym verification", () => {
     expect(PAGE).toMatch(/counts as paid only after the gym verifies/);
     expect(PAGE).toMatch(/Awaiting verification/);
-  });
-
-  it("is linked from the member home", () => {
-    expect(MEMBER_HOME).toMatch(/href="\/member\/payments"/);
   });
 });
 

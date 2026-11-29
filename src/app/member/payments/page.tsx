@@ -21,6 +21,8 @@ import {
 
 import { ClaimForm } from "./claim-form";
 
+import shellStyles from "../member-shell.module.css";
+
 /**
  * Member payments page (Payment Claims C2).
  *
@@ -104,7 +106,7 @@ export default async function MemberPaymentsPage() {
             <dd>{PAYMENT_STATUS_LABELS[summary.paymentStatus]}</dd>
           </dl>
           {summary.membershipStatus === "EXPIRED" && (
-            <p>
+            <p className={shellStyles.notice}>
               This membership has expired. Please see the front desk to
               renew.
             </p>

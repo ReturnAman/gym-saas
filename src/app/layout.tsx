@@ -20,12 +20,16 @@ export const metadata: Metadata = {
 
 // PWA entry metadata (docs/08-PWA.md §41): explicit viewport and the
 // near-black theme color from the approved design tokens
-// (docs/ui-design-system.md). No service worker exists yet — see the
-// manifest notes and docs/deployment-runbook.md; do not claim offline
-// behaviour until one is implemented and reviewed.
+// (docs/ui-design-system.md). viewportFit cover lets the member
+// bottom tab bar read the real safe-area inset in standalone PWA
+// mode (Phase 14C Slice 4, Unit 1); without it
+// env(safe-area-inset-bottom) is 0. No service worker exists yet —
+// see the manifest notes and docs/deployment-runbook.md; do not
+// claim offline behaviour until one is implemented and reviewed.
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  viewportFit: "cover",
   themeColor: "#050505",
 };
 

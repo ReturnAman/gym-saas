@@ -1,0 +1,345 @@
+/*
+ * Member shell — the dark shell for every /member/* route, scoped
+ * here so the interim global shell (globals.css) stays untouched
+ * for the platform-admin surface. Do not reuse the /app workspace
+ * shell: the member shell is a bottom tab bar, not a top pill.
+ *
+ * Tokens only: every color comes from the approved design tokens in
+ * globals.css. The shell escapes the interim body padding the same
+ * way the workspace shell does (margin -2rem desktop, -1rem under
+ * 44rem), and sets color-scheme: dark so unclassed member content
+ * renders dark inside it. Content keeps the interim 42rem column.
+ */
+
+.shell {
+  background: var(--canvas);
+  color: var(--ink);
+  color-scheme: dark;
+  margin: -2rem;
+  padding: 1.25rem 1.5rem 2rem;
+  min-height: 100vh;
+}
+
+/* Every member page renders its own <main>. The bottom padding is
+ * clearance for the fixed tab bar: the bar is about 52px tall plus
+ * the safe-area inset, so 6rem keeps the last content clear of it
+ * even on a device with a large home indicator. */
+.shell main {
+  max-width: 42rem;
+  padding-bottom: 6rem;
+}
+
+/* Lime focus ring for everything interactive in the member shell.
+ * Scoped under .shell so it does not touch the landing, sign-in,
+ * or workspace surfaces. */
+.shell :is(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 2px;
+}
+
+/* Member content layer (Unit 5): consistent typography, spacing,
+ * and controls for every page inside the shell. Unclassed page
+ * content — headings, paragraphs, detail lists, history lists,
+ * text links, buttons, inputs — inherits this, so the member pages
+ * read as one surface instead of seven bare documents. Tokens only;
+ * the global shell and the workspace shell stay untouched. The
+ * design system asks shared styles to live in the established
+ * shared file when repetition is real, rather than duplicating a
+ * slightly different button or card on every screen. */
+
+.shell main h1 {
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: var(--ink);
+  margin: 0 0 1rem;
+}
+
+.shell main h2 {
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  color: var(--ink);
+  margin: 1.5rem 0 0.75rem;
+}
+
+.shell main p {
+  color: var(--ink-soft);
+  line-height: 1.55;
+  margin: 0 0 0.75rem;
+}
+
+/* Text links: lime and underlined, so they stay distinguishable
+ * from body copy. Card-row links and the primary action override
+ * this with their own treatment. */
+.shell main a {
+  color: var(--lime);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Detail lists (membership, profile, payments): one restrained
+ * card with muted labels and ink values. */
+.shell main dl {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 1rem 1.25rem;
+  margin: 0 0 1rem;
+}
+
+.shell main dt {
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.4;
+  margin: 0 0 0.125rem;
+}
+
+.shell main dd {
+  color: var(--ink);
+  margin: 0 0 0.75rem;
+}
+
+.shell main dd:last-child {
+  margin-bottom: 0;
+}
+
+/* History and link lists: each row is a restrained card. */
+.shell main ul {
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0;
+}
+
+.shell main li {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.5rem;
+  color: var(--ink-soft);
+  line-height: 1.55;
+}
+
+.shell main li:last-child {
+  margin-bottom: 0;
+}
+
+.shell main li p {
+  margin: 0 0 0.25rem;
+}
+
+.shell main li p:last-child {
+  margin-bottom: 0;
+}
+
+/* A link inside a list row fills the whole row, so the row is one
+ * tap target (the More page's Payments and Profile rows). */
+.shell main li a {
+  display: block;
+  margin: -0.75rem -1rem;
+  padding: 0.75rem 1rem;
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+/* Shared action size: every member button and the primary-action
+ * link share one 44px pill treatment, so a link styled as an action
+ * is the same size as a button styled as one. The color rules below
+ * only change the fill. */
+.shell main :is(button, a.primaryAction) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0.75rem 1.5rem;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 1rem;
+  line-height: 1.25;
+  cursor: pointer;
+}
+
+/* Default member button: the secondary treatment (charcoal surface
+ * with a fine border). The primary action class below overrides it
+ * where a button is the page's main task. */
+.shell main button {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+
+.shell main button:hover {
+  background: var(--surface-soft);
+}
+
+.shell main button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Primary action: lime fill with dark text (design system). One
+ * definition, used by the Home Check-in link, the check-in button,
+ * and the payment-claim submit — not a per-screen button. */
+.shell main :is(a, button).primaryAction {
+  background: var(--lime);
+  color: var(--canvas);
+  border: none;
+  text-decoration: none;
+}
+
+.shell main :is(a, button).primaryAction:hover {
+  background: var(--lime-deep);
+}
+
+/* Secondary action: the same charcoal surface and fine border as
+ * the default button, named so sign-out reads as a utility rather
+ * than the page's task. */
+.shell main button.secondaryAction {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+
+.shell main button.secondaryAction:hover {
+  background: var(--surface-soft);
+}
+
+/* Form controls: dark fill with a fine border, matching the cards. */
+.shell main :is(input, select, textarea) {
+  width: 100%;
+  min-height: 44px;
+  padding: 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--ink);
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+.shell main label {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 0.875rem;
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+}
+
+/* Attention notice: the expired-membership message, which must be
+ * unmissable without reading as an error. Amber is the design
+ * system's attention treatment; the copy is unchanged. */
+.shell main p.notice {
+  background: var(--amber-soft);
+  border: 1px solid var(--amber);
+  border-radius: 14px;
+  padding: 0.75rem 1rem;
+  color: var(--amber);
+}
+
+/* Minimal shell header: the active gym identity, linked home the
+ * way the workspace brand links to its dashboard. Renders only
+ * when a member session exists. */
+.topBar {
+  max-width: 42rem;
+  margin: 0 auto 1.25rem;
+}
+
+.gymName {
+  display: inline-block;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-size: 1.125rem;
+  line-height: 1.25;
+  color: var(--ink);
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* Fixed bottom tab bar, full-width background with the tab row
+ * centered on the same 42rem column as the content. The
+ * safe-area padding keeps the tabs clear of the home indicator in
+ * standalone PWA mode (the root viewport sets viewport-fit=cover);
+ * where the inset is unsupported it falls back to 0. */
+.tabBar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.tabList {
+  display: flex;
+  align-items: stretch;
+  list-style: none;
+  margin: 0 auto;
+  padding: 0.25rem;
+  max-width: 42rem;
+}
+
+.tabItem {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.tabLink {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0.5rem 0.25rem;
+  border-radius: 999px;
+  color: var(--ink-soft);
+  text-decoration: none;
+  white-space: nowrap;
+  font-size: 0.875rem;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.tabLink:hover {
+  color: var(--ink);
+}
+
+/* White active capsule with dark text, the same treatment as the
+ * workspace pill, so the active tab reads identically across the
+ * product. */
+.tabLinkActive {
+  background: var(--ink);
+  color: var(--canvas);
+  font-weight: 600;
+}
+
+.tabLinkActive:hover {
+  color: var(--canvas);
+}
+
+@media (max-width: 44rem) {
+  .shell {
+    margin: -1rem;
+    padding: 1rem 1rem 1.5rem;
+  }
+
+  .topBar {
+    margin-bottom: 1rem;
+  }
+
+  /* Smaller tab labels on narrow screens so Attendance and
+   * Membership still fit five-across at 390px with room to spare.
+   * The labels are unchanged; only the size and tracking move. */
+  .tabLink {
+    font-size: 0.75rem;
+    letter-spacing: -0.01em;
+    padding: 0.5rem 0.125rem;
+  }
+}

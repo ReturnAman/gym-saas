@@ -3,6 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import shellStyles from "../member-shell.module.css";
+
 /**
  * Check-in button for the member QR landing page.
  *
@@ -53,7 +55,12 @@ export function CheckInButton({ gymId }: { gymId: string }) {
 
   return (
     <div>
-      <button type="button" onClick={handleCheckIn} disabled={pending}>
+      <button
+        type="button"
+        onClick={handleCheckIn}
+        disabled={pending}
+        className={shellStyles.primaryAction}
+      >
         {pending ? "Checking in…" : "Check in"}
       </button>
       {message && (

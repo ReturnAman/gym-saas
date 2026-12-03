@@ -2,23 +2,27 @@
 
 **Project:** gym-saas
 **Version:** 0.9 (draft — pending owner approval)
-**Status:** Core feature set implemented on branch `integration/apitxt-member-otp` (PR #9 open, unmerged); not deployed and not ready for public launch.
-**Last Updated:** 2026-11-27 (launch-readiness sprint; uncommitted work on the branch)
-**Baseline:** branch `integration/apitxt-member-otp` @ `0bf0c08` plus uncommitted sprint work (see §4.13–4.15) and the uncommitted Phase 3 lockfile change (Next.js 16.4.5 / Prisma 7.10.1 already in the lockfile; `source-map-js` 1.2.2 / `fast-uri` 3.1.9 lockfile-only, not yet committed)
-**Latest local validation:** 2026-11-27, disposable local PostgreSQL 16 — unit 1006 passed / 154 skipped, `test:db` 198/198 passed (15 files, 18 migrations), lint 0 errors (1 pre-existing k6 warning), typecheck exit 0, Prisma valid, production build exit 0 with placeholder Clerk keys (see §6). No CI run covers the sprint tree yet; nothing is pushed, merged, or deployed.
+**Status:** Core feature set implemented on branch `integration/apitxt-member-otp` (PR #9 open, unmerged); Phase 14C UI (Slices 1–4) committed on `integration/phase14c-slice4-member-experience` (§4.16); not deployed and not ready for public launch.
+**Last Updated:** 2026-12-04 (Phase 14C Slice 6 documentation refresh; sprint + Phase 3 committed, UI chain committed)
+**Baseline:** branch `integration/apitxt-member-otp` @ `a4ada67` (launch-readiness sprint `efcf025` + Phase 3 `a4ada67`, both committed 2026-11-27, unpushed) plus the Phase 14C UI chain on `integration/phase14c-slice4-member-experience` @ `0c00b8f` (Slices 1–4, §4.16, unpushed, not yet merged into the deploy branch)
+**Latest local validation:** 2026-11-30, Phase 14C combined chain — unit 1108 passed / 159 skipped, lint 0 errors (1 pre-existing k6 warning), typecheck exit 0, production build exit 0 with placeholder Clerk keys, responsive preview at 390px/1280px (see §6). The DB suite (`test:db` 203/203, 18 migrations) was last run on the sprint tree (2026-11-27) and was not rerun on the UI chain, which makes no database change. No CI run covers the sprint, Phase 3, or UI chain yet; nothing is pushed, merged, or deployed.
 
-> Sprint note (2026-11-27): this revision records the launch-readiness
-> sprint on `integration/apitxt-member-otp`. Work is uncommitted by
-> design — no commit, push, merge, or deploy was authorized. Status
-> words used below: **Implemented** = code exists on the branch;
-> **Test verified** = covered by a passing automated test as recorded
-> in §6; **Staging verified** = exercised against Railway staging
-> (nothing in this document is staging verified); **Requires real
-> provider verification** = the code path needs a live external
-> service; **Requires paid service** = needs a purchase/upgrade;
-> **Blocked** = cannot proceed without an owner decision or an
-> external action. Nothing here claims a deployment, backup, or
-> provider integration that has not actually been exercised.
+> Revision note (2026-12-04, Phase 14C Slice 6): this revision records
+> that the launch-readiness sprint is now committed (`efcf025`,
+> 2026-11-27) and Phase 3 is committed (`a4ada67`, 2026-11-27), both
+> on `integration/apitxt-member-otp` and unpushed; and that the
+> Phase 14C UI chain (Slices 1–4) is committed on
+> `integration/phase14c-slice4-member-experience` (§4.16), unpushed
+> and not yet merged into the deploy branch. Status words used below:
+> **Implemented** = code exists on the branch; **Test verified** =
+> covered by a passing automated test as recorded in §6; **Staging
+> verified** = exercised against Railway staging (nothing in this
+> document is staging verified); **Requires real provider
+> verification** = the code path needs a live external service;
+> **Requires paid service** = needs a purchase/upgrade; **Blocked** =
+> cannot proceed without an owner decision or an external action.
+> Nothing here claims a deployment, backup, or provider integration
+> that has not actually been exercised.
 
 > This revision records the migration upgrade-path test
 > (Phase B, commit `49e4959`): CI now also upgrades a seeded
@@ -194,8 +198,8 @@ and hourly runs keep the table near its seven-day working set.
 Revisit an index on `(kind, window_start)` if the table
 approaches ~1M rows or a batch scan sustains over ~250 ms.
 
-**Launch-readiness sprint fixes (2026-11-27, uncommitted, test verified
-in §6):** (1) join-intent OTP previously sent a charged SMS for a
+**Launch-readiness sprint fixes (2026-11-27, committed as `efcf025`,
+test verified in §6):** (1) join-intent OTP previously sent a charged SMS for a
 nonexistent gym and then failed with an unclassified Prisma error
 (500): the join path now checks the organization exists before
 issuance and returns the same synthetic `{challengeId}` for a missing
@@ -581,8 +585,8 @@ preserved untouched):
   suspended-offer, payment-idempotency, reactivation-replay, and
   cross-gym concurrency cases); production build exit 0, 31 routes
   (placeholder Clerk keys for page-data collection only).
-- **Launch-readiness sprint fixes (2026-11-27, uncommitted, unit-test
-  verified in §6):** (1) a standalone SaaS payment replay with
+- **Launch-readiness sprint fixes (2026-11-27, committed as `efcf025`,
+  unit-test verified in §6):** (1) a standalone SaaS payment replay with
   *different* payment details silently returned the original —
   `recordSaasPaymentAndActivate` now compares amount/dates/period/
   reference/notes via shared `isSameSaasPayment` and throws a
@@ -601,8 +605,8 @@ preserved untouched):
   break the frozen `saas-trial-db.test.ts` fixture, which calls the
   service with a non-member admin user, so it needs a deliberate
   signature/test change, not a quiet fix.
-- **Pre-commit security closure (2026-11-27, uncommitted, §4.11
-  gaps above now CLOSED):** (1) `updateMember` now runs its whole
+- **Pre-commit security closure (2026-11-27, committed as `efcf025`,
+  §4.11 gaps above now CLOSED):** (1) `updateMember` now runs its whole
   write inside `db.$transaction`: the actor's earliest membership
   row is locked `FOR UPDATE` and the edit permission re-derived from
   the locked row (the payments/staff pattern), entitlement is
@@ -687,7 +691,7 @@ preserved untouched):
   or deployed; the expand migration has run only on disposable
   local databases.
 
-## 4.13 Reports and exports (new in the 2026-11-27 sprint, uncommitted)
+## 4.13 Reports and exports (new in the 2026-11-27 sprint, committed as `efcf025`)
 
 No reports or exports existed before this sprint. Now implemented
 and unit-test verified (§6), not yet DB- or staging-verified:
@@ -723,33 +727,43 @@ and unit-test verified (§6), not yet DB- or staging-verified:
   session expiry now renders as a Kolkata date-time instead of a raw
   ISO timestamp. Member import (UX spec §11.4) remains unbuilt.
 
-## 4.14 PWA and mobile groundwork (2026-11-27 sprint, uncommitted)
+## 4.14 PWA and mobile groundwork (2026-11-27 sprint, committed as `efcf025`; UI ported in Phase 14C, §4.16)
 
 - `public/manifest.webmanifest` (new; no `public/` directory existed)
   + placeholder `public/icon.svg` (hand-drawn, no download) +
   manifest/viewport/theme-color metadata in the root layout. 4
-  manifest tests pass. **Not installable yet:** Chrome requires
-  192px and 512px PNG icons; none exist. **No service worker
-  exists** — documented as the gap rather than adding an untested
-  one; offline writes are not supported and authenticated/tenant
-  data must never be cached without a caching review.
+  manifest tests pass. **Installable PNG icons now exist**
+  (Phase 14C Slice 2): `public/icons/icon-192.png` and
+  `public/icons/icon-512.png`, self-owned and rasterized from the
+  app's own `icon.svg`; the manifest lists them as `any` (192 and
+  512) and `maskable` (512), and the root layout sets the Apple
+  touch icon. Installability is still **not claimed as verified
+  end to end** — no live install test has been run against staging.
+  **No service worker exists** — documented as the gap rather than
+  adding an untested one; offline writes are not supported and
+  authenticated/tenant data must never be cached without a caching
+  review.
 - Global mobile foundations in `globals.css`: body padding 2rem →
   1rem under 44rem, 16px form controls under 44rem (prevents iOS
   Safari auto-zoom), responsive images. Limitation: CSS-module
   inputs using `font: inherit` still inherit 15px on small screens;
   those modules need their own 16px rule in their surface slice.
   Tables already switch to cards / horizontal scroll at mobile
-  widths. The member sign-in/OTP flow is unstyled; there is no
-  shared workspace navigation (org home is a link list, not the
-  reference pill nav); the dark shell remains a per-surface port
-  per `docs/ui-design-system.md` — none of that was redesigned in
-  this sprint.
+  widths. The dark shell is now ported for the workspace and member
+  surfaces (Phase 14C Slices 3–4, §4.16): the workspace has the
+  reference charcoal pill navigation and the member area has a
+  five-tab bottom bar with a shared content layer; the member
+  sign-in/OTP flow inherits the member shell's dark form controls
+  and typography, though its buttons were not individually
+  classified as primary/secondary. The interim shell (body padding
+  2rem, 42rem centered main) remains for surfaces not yet sliced
+  (platform-admin, subscription, onboarding).
 - Health/readiness verified, no change needed: `GET /api/health`
   is shallow liveness (200, no DB touch); `GET /api/ready` runs one
   `SELECT 1` (200 ready / 503 generic body, correlation ID, single
   structured log line, bounded by the 15s statement timeout).
 
-## 4.15 Deployment, backup, and OTP activation runbooks (new, 2026-11-27)
+## 4.15 Deployment, backup, and OTP activation runbooks (new, 2026-11-27; deployment runbook refreshed 2026-12-04, Slice 6)
 
 - `docs/deployment-runbook.md`: build/start, full env-var table,
   first-deploy sequence, health/readiness semantics, smoke-test
@@ -758,13 +772,119 @@ and unit-test verified (§6), not yet DB- or staging-verified:
   (Railway uses Nixpacks defaults) and that the `Procfile`
   `release:` line is Heroku-only and does not run on Railway —
   `prisma migrate deploy` must be set as the Railway pre-deploy
-  command or the first deploy boots with no tables.
+  command or the first deploy boots with no tables. Refreshed
+  2026-12-04 (Phase 14C Slice 6) to record the correct deploy
+  branch state (18 migrations; the Phase 14C chain on
+  `integration/phase14c-slice4-member-experience`, not yet merged
+  into the deploy branch), the integration sequence (merge the UI
+  chain into the deploy branch first — a fast-forward — then deploy
+  the branch tip), the pre-migration backup requirement, and the
+  PWA icons now existing (Slice 2).
 - `docs/backup-restore-runbook.md`: `pg_dump --format=custom
   --no-owner` procedure, restore drill into a disposable DB,
   staging recovery, migration-failure recovery. Never executed
   against a live staging database.
 - `docs/otp-apitxt-activation.md`: the exact final APITxT
   activation procedure (§4.4).
+
+## 4.16 Phase 14C UI — landing, PWA, workspace navigation, member experience (committed 2026-11-28–29, not yet merged or deployed)
+
+The approved design system (`docs/ui-design-system.md`,
+`docs/reference-ui-spec.md`) is now ported to the four product
+surfaces in four local commits on top of Phase 3 (`a4ada67`), in
+a linear chain. Each slice was implemented in its own worktree,
+reviewed, and committed separately; nothing is pushed, merged, or
+deployed. The chain tip is `0c00b8f` on
+`integration/phase14c-slice4-member-experience`. It is **not** on
+the deploy branch (`integration/apitxt-member-otp`, currently at
+`a4ada67`): staging cannot show the new UI until the chain is
+merged into the deploy branch. The merge is a fast-forward
+(`a4ada67` is an ancestor of `0c00b8f`), so it cannot conflict.
+See `docs/deployment-runbook.md` for the integration sequence.
+
+- **Slice 1 — landing and sign-in** (commit `1460b19`, 6 files,
+  +1258/−15): the marketing landing page and the staff sign-in page
+  ported from the Stage 0 draft (PR #8, `323dece`), with two copy
+  fixes (the CTA reads "Staff Login" since members use phone OTP,
+  not Clerk; the footer gains a "Member check-in" link to
+  `/member/scan`). Token conversion (131 hex values → 9 approved
+  tokens, 8 documented literals kept). `next.config.ts` gains the
+  Pexels `remotePatterns` (`images.pexels.com`,
+  `videos.pexels.com`). The landing links staff to `/sign-in` and
+  members to `/member/scan`; the sign-in page renders the Clerk
+  `<SignIn />` widget. No trial, pricing, testimonial, or product
+  claim anywhere. **Unverified:** the `<SignIn />` widget has never
+  rendered against a real Clerk instance (placeholder keys
+  307-redirect); the Pexels photos/video are external CDN assets
+  whose licensing is unverified and which must be self-hosted
+  before a public launch (§8 item 9, §4.14).
+- **Slice 2 — PWA entry** (commit `532f277`, 4 files): self-owned
+  raster icons `public/icons/icon-192.png` (6,334 bytes) and
+  `public/icons/icon-512.png` (16,864 bytes) — black canvas, lime
+  tile, dark G, maskable-safe — plus the manifest icons array and
+  the Apple touch icon in the root layout. No service worker and no
+  offline code, deliberately deferred. Installability is not
+  claimed as verified end to end (no live install test).
+- **Slice 3 — workspace navigation** (commit `5cbac8a`, 15 files,
+  +1411/−127): a scoped dark workspace shell
+  (`src/app/app/layout.tsx`, using `requireOrganizationContext`,
+  deliberately not the entitled variant so `/app/subscription`
+  stays reachable without a redirect loop) with a centered charcoal
+  pill nav, white active capsule, lime focus ring, and 44px targets.
+  Role matrix: OWNER/ADMIN all 8 items, STAFF 7 (no Staff),
+  TRAINER 5 (Dashboard, Members, Attendance, Reports, Settings).
+  The dashboard is restyled (metric cards + panels; calculations
+  and data sources unchanged). **TRAINER financial restrictions,
+  enforced server-side as well as in the UI:** no Outstanding
+  column or payment status in the members list, no Financial or
+  Past memberships section on member detail, the members CSV has
+  6 columns (no Payment status, Fee, Paid, Outstanding) versus 10
+  for OWNER/ADMIN/STAFF, and the payments CSV stays denied to
+  TRAINER (`src/lib/server/reports.ts` gates the money columns by
+  `canViewMoneyReports`). The MEMBER role is covered by the same
+  rule on the staff members list. **Unverified:** the authenticated
+  dashboard was never visually verified (placeholder keys).
+- **Slice 4 — member experience** (commit `0c00b8f`, 22 files,
+  +1734/−46): a scoped dark member shell (`src/app/member/layout.tsx`,
+  nullable `getMemberContext()`, no new entitlement gating) with
+  five bottom tabs (Home, Check-in, Attendance, Membership, More),
+  a gym-name header, 44px targets, and safe-area padding
+  (`viewportFit: "cover"` added to the root viewport). Real member
+  Home (greeting, membership summary, open session shown once and
+  excluded from the recent five visits, Check-in action shown even
+  when expired — the check-in page enforces the block); a real
+  Membership page (plan, status, dates, days remaining, payment
+  status; expired reads exactly "Please see the front desk.");
+  a More page (Payments and Profile only, no announcements); a
+  Profile page (name, phone, role, session expiry, gym name) with
+  a sign-out button that calls the existing
+  `POST /api/member-auth/logout` endpoint and redirects client-side
+  to `/member/sign-in` (the endpoint returns JSON, not a redirect);
+  and a shared content layer (headings, cards, 44px lime-pill
+  primary actions, charcoal secondary, amber expired notice).
+  Authorization is unchanged: each data page uses
+  `requireEntitledMemberContext()` (Home uses the nullable context
+  + restricted redirect + claim scope), no Clerk in the member area,
+  no client-supplied IDs. **Unverified:** live Clerk verification
+  is still open; the safe-area inset is only exercisable on a real
+  iOS device.
+- **Non-blocking limitations (accepted, recorded):** the
+  `daysRemaining` + `formatDaysRemaining` helpers are duplicated
+  verbatim in Home and Membership (consolidation needs a library
+  change, out of scope); at 390px the active "Membership" tab label
+  is tight (bold 73px in a 76px tab, ~1.5px of white each side —
+  fits, readable, not clipped); the sign-in form's five buttons
+  were not individually classified as primary/secondary (they get
+  the default secondary treatment from the content layer).
+- **Validation (combined chain, 2026-11-30):** typecheck exit 0,
+  lint 0 errors (1 pre-existing k6 warning), full unit suite 1108
+  passed / 159 skipped, production build exit 0 (worktree and
+  isolated scratch copy, active and expired states), responsive
+  preview at 390px/1280px (no horizontal overflow, 44px targets,
+  lime focus ring, safe-area clearance, expired notice). The
+  Playwright e2e smoke spec (`tests/e2e/smoke.spec.ts`, 2 tests)
+  has never been executed; the DB suite was not rerun on the UI
+  chain (no database change). See §6.
 
 # 5. Data
 
@@ -808,20 +928,25 @@ the pinned previous schema with seeded-row survival. No staging
 or production database has been migrated.
 
 Five further migrations exist on branch
-`integration/apitxt-member-otp` (PR #9, unmerged) and in the
-2026-11-27 sprint tree, all applied to disposable local
+`integration/apitxt-member-otp` (PR #9, unmerged), committed as
+part of the launch-readiness sprint (`efcf025`) and its
+predecessors, all applied to disposable local
 PostgreSQL 16 via `prisma migrate deploy` (18 migrations total,
 `migrate status`: up to date, §6): `20261025125054_add_saas_subscriptions`
 (§4.11), `20261030120000_add_membership_renewal_idempotency_key`
 (§4.12), `20261105120000_replace_otp_provider_session_with_hash`
 (§4.4), `20261106120000_add_rate_limit_buckets` (§4.4, M3a/M3a.1),
 and `20261127120000_add_member_otp_challenge_indexes` (sprint,
-§4.4 — two additive indexes only). The sprint tree also carries
-the uncommitted Phase 3 lockfile-only change
-(`source-map-js` 1.2.2 / `fast-uri` 3.1.9) and its
+§4.4 — two additive indexes only). Phase 3 (`a4ada67`, committed
+2026-11-27) is lockfile-only for dependencies
+(`source-map-js` 1.2.2 / `fast-uri` 3.1.9) plus a
 `prisma.config.ts` `.env.local` loading fix; neither changes any
-migration. No staging or production database has been migrated
-to any of the 18.
+migration. The Phase 14C UI chain (§4.16) adds no migration. No
+staging or production database has been verified as migrated
+through all 18 — the hosted staging database's applied migration
+state is unverified (no `prisma migrate status` output exists for
+it in this repository; see `docs/deployment-runbook.md` §3 for the
+pre-deploy status check).
 
 # 6. Testing and CI (verified evidence)
 
@@ -877,9 +1002,10 @@ the pinned `a046fcb` schema and upgraded through all 13
 migrations with seeded-row survival asserted. The migration
 has not been applied to staging or production.
 
-**Launch-readiness sprint validation (2026-11-27, this branch +
-uncommitted sprint work, disposable local PostgreSQL 16, Node
-24.22.1 — outside the `>=22.12 <23` engine range, noted):**
+**Launch-readiness sprint validation (2026-11-27, this branch;
+the sprint work is now committed as `efcf025`, disposable local
+PostgreSQL 16, Node 24.22.1 — outside the `>=22.12 <23` engine
+range, noted):**
 Prisma schema valid; lint 0 errors (1 pre-existing k6 warning,
 unused eslint-disable in `scripts/load/k6/lib.js`); typecheck
 exit 0; unit suite **1006 passed / 154 skipped, 0 failed** (the
@@ -902,8 +1028,9 @@ suites were not re-run locally in this sprint (CI covers them on
 the PR; Playwright needs a real Clerk instance and browser egress
 this VM lacks).
 
-**Pre-commit security closure validation (2026-11-27, same branch +
-uncommitted tree, disposable local PostgreSQL 16):** the VM had
+**Pre-commit security closure validation (2026-11-27, same branch;
+the tree is now committed as `efcf025`, disposable local
+PostgreSQL 16):** the VM had
 replaced PostgreSQL entirely since the sprint; the package was
 reinstalled from the local `.deb` cache (all dependencies present,
 including `libllvm17t64`) and the cluster recreated, then
@@ -921,6 +1048,23 @@ static pages). `npm audit` remains **blocked** in this VM (audit
 endpoint error, same registry block as the sprint) — unmeasured,
 not zero. Playwright still not run locally (same reason as above).
 No CI run covers the closure tree yet.
+
+**Phase 14C validation (2026-11-28–30, combined chain
+`1460b19` → `532f277` → `5cbac8a` → `0c00b8f`, local worktrees,
+placeholder Clerk keys):** typecheck exit 0; lint 0 errors
+(1 pre-existing k6 warning); full unit suite **1108 passed /
+159 skipped, 0 failed** (100 files passed, 7 skipped) on the
+combined chain; production build exit 0 in the worktree and in an
+isolated scratch copy (active and expired member states);
+responsive preview at 390px and 1280px with no horizontal
+overflow, 44px touch targets, a 2px lime focus ring, safe-area
+clearance, and the expired notice verified (see §4.16). The DB
+suite was **not** rerun on the UI chain (it makes no database
+change); the last `test:db` run is the 203/203 above. The
+Playwright e2e smoke spec (`tests/e2e/smoke.spec.ts`, 2 tests:
+home h1 + `/api/health`) has never been executed — no
+`test-results/` or `playwright-report/` output exists. No CI run
+covers the UI chain yet.
 
 # 7. Deployment state
 
@@ -962,9 +1106,12 @@ export — and the repo holds no Railway identifiers. Unresolvable
 without dashboard access; `docs/deployment-runbook.md` §7 lists
 the 6 exact checks that settle it. No login, restart, deploy, or
 upgrade was performed in this sprint. Staging preconditions before
-any deploy: Clerk dev keys in Railway variables, `prisma migrate
-deploy` set as the pre-deploy command (the Procfile release line
-does not run on Railway), `MEMBER_OTP_HMAC_SECRET` +
+any deploy: the Phase 14C UI chain merged into the deploy branch
+(fast-forward; see §4.16 and `docs/deployment-runbook.md` §3),
+Clerk dev keys in Railway variables, `prisma migrate deploy` set
+as the pre-deploy command (the Procfile release line does not run
+on Railway), a pre-migration `pg_dump` taken
+(`docs/backup-restore-runbook.md` §1), `MEMBER_OTP_HMAC_SECRET` +
 `RATE_LIMIT_HASH_SECRET` provisioned, `APITXT_API_KEY` only for
 an explicitly controlled delivery test, `RATE_LIMIT_IP_MODE`
 kept at `shadow`.
@@ -1051,10 +1198,12 @@ Supported by current repository evidence unless marked otherwise:
    database answers, 503 with the shared database-unavailable
    body otherwise (PR #4). `/api/health` remains a liveness
    check only and does not test database reachability.
-9. **PWA basics — Partially complete (sprint, §4.14).** Manifest,
-   metadata, and a placeholder SVG icon exist; real 192px/512px
-   PNG icons and a service worker do not. Installability and any
-   offline behavior are still open.
+9. **PWA basics — Partially complete (sprint + Phase 14C, §4.14,
+   §4.16).** Manifest, metadata, a placeholder SVG icon, and real
+   192px/512px PNG icons (Slice 2, self-owned) exist; a service
+   worker does not. Installability is still not verified end to
+   end (no live install test) and any offline behavior is still
+   open.
 10. **Gym switcher — Not started (documented blocker, not
     attempted in the sprint).** Staff and claims surfaces resolve
     the actor's primary (earliest) gym only; members hold one
@@ -1092,14 +1241,23 @@ Supported by current repository evidence unless marked otherwise:
     locally: Next 16.4.5, Prisma 7.10.1, `source-map-js` 1.2.2,
     `fast-uri` 3.1.9, `eslint-config-next` 16.4.5 (not downgraded).
     Re-run `npm audit` on a machine with registry access before
-    claiming any audit number; the Phase 3 lockfile change is
-    still uncommitted.
+    claiming any audit number; the Phase 3 lockfile change is now
+    committed as `a4ada67` (2026-11-27).
 16. **Member import — Not started.** Spec'd in UX spec §11.4; no
     backend exists. Not invented in this sprint.
 17. **Expired member sessions accumulate.** `resolveMemberSession`
     revokes expired rows on access only; no cleanup exists (same
     class as the OTP-challenge gap fixed in §4.4). Needs a
     retention decision, not assumed.
+18. **Phase 14C integration — committed, not merged or deployed.**
+    The four UI commits (§4.16) exist only on the local
+    `integration/phase14c-slice4-member-experience` branch; the
+    deploy branch (`integration/apitxt-member-otp`) is at `a4ada67`
+    and does not include them, and none of the slice branches is
+    pushed. Staging cannot show the new UI until the chain is
+    merged into the deploy branch (a fast-forward) and pushed.
+    The deployment runbook records the integration sequence
+    (`docs/deployment-runbook.md` §3).
 
 # 9. Known limitations (accepted, recorded)
 
@@ -1150,11 +1308,11 @@ Supported by current repository evidence unless marked otherwise:
 
 # 10. Next steps (each requires its own approval)
 
-1. Review the sprint + pre-commit-closure diff (40 changed/added
-   paths on `integration/apitxt-member-otp`, uncommitted) and
-   approve commit/push of the sprint work and the Phase 3 lockfile
-   change as separate steps; then PR #9 CI, merge, and staging
-   deploy.
+1. The sprint (`efcf025`) and Phase 3 (`a4ada67`) are committed.
+   Next: push the Phase 14C chain and merge it into the deploy
+   branch (`integration/apitxt-member-otp`, fast-forward), push
+   that branch, then PR #9 CI, merge, and staging deploy. Each
+   step needs its own approval.
 2. Settle the Railway discrepancy with the 6 dashboard checks in
    `docs/deployment-runbook.md` §7; add Clerk dev keys to Railway
    variables; set `prisma migrate deploy` as the pre-deploy
@@ -1173,5 +1331,6 @@ Supported by current repository evidence unless marked otherwise:
    rule (§8 item 17).
 6. Provision the production Clerk instance and domain when ready;
    re-run `npm audit` on a machine with registry access.
-7. Write ADR 023 and ADR 024; refresh this document after the
-   deployment decision lands.
+7. Write ADR 023 and ADR 024; refresh this document again after
+   the deployment decision lands (this revision is the Phase 14C
+   Slice 6 refresh).

@@ -5,11 +5,29 @@ this file provisions, restarts, upgrades, or pays for anything; each
 step that needs the owner is marked as such.
 
 **Deploy target (recorded state):** Railway project
-`gym-saas-staging`, branch `integration/apitxt-member-otp`
-(HEAD `0bf0c08`), 17 Prisma migrations, new Railway PostgreSQL
-database, synthetic data only. The goal record states the staged web
-service is configured but blocked until the Clerk keys are added,
-after which the first deployment can be attempted.
+`gym-saas-staging`, branch `integration/apitxt-member-otp`,
+18 Prisma migrations, Railway PostgreSQL database, synthetic data
+only. The goal record states the staged web service is configured
+but blocked until the Clerk keys are added, after which the first
+deployment can be attempted.
+
+**Integration state (2026-12-04):** the deploy branch is currently
+at its Phase 3 tip (commit `a4ada67`, launch-readiness sprint
+`efcf025` + Phase 3, both unpushed). The Phase 14C UI chain
+(Slices 1–4) is committed separately on
+`integration/phase14c-slice4-member-experience` (tip: the Slice 4
+commit `feat(ui): complete member experience`, short hash `0c00b8f`)
+and has **not** yet been merged into the deploy branch. Deploy the
+tip of `integration/apitxt-member-otp` **after** that chain is merged
+into it — the merge is a fast-forward (the deploy-branch tip is an
+ancestor of the Slice 4 commit), so it cannot conflict. Do not deploy
+a commit hash copied from this runbook: the tip moves with every new
+commit (including documentation commits), so identify the intended
+commit as the tip of the deploy branch after the merge, and verify
+before deploying that its ancestry includes the four Phase 14C
+commits (`git log --oneline` shows the Slice 4 commit at or below
+the tip). The short hashes above are anchors for that check, not
+the deploy target.
 
 ---
 
@@ -60,20 +78,44 @@ Set these in the Railway service variables, not in the repository.
 
 ## 3. First-deploy sequence
 
-1. Confirm the Railway PostgreSQL service exists and is healthy in
+1. Integrate the Phase 14C UI chain first: merge
+   `integration/phase14c-slice4-member-experience` into
+   `integration/apitxt-member-otp` (a fast-forward — the
+   deploy-branch tip is an ancestor of the Slice 4 commit) and push
+   the deploy branch. Verify the tip's ancestry includes the four
+   Phase 14C commits before deploying; do not deploy a hash from
+   this runbook (see the integration state above).
+2. Confirm the Railway PostgreSQL service exists and is healthy in
    the dashboard (owner action — no login is performed by this
    runbook's author).
-2. Set the variables in §2. Confirm `DATABASE_URL` is the staging
+3. Set the variables in §2. Confirm `DATABASE_URL` is the staging
    database.
-3. Set the service pre-deploy command to `npx prisma migrate deploy`.
-4. Deploy `integration/apitxt-member-otp` at the recorded commit.
-5. Watch the build log: `prisma generate` must run, then `next build`
+4. Take a pre-migration backup of the staging database before
+   anything migrates it: `pg_dump --format=custom --no-owner` per
+   `docs/backup-restore-runbook.md` §1 — before **every**
+   `migrate deploy`, not just the first. The hosted staging
+   database's current applied migration state is unverified — no
+   `prisma migrate status` output exists for it in this repository,
+   and the smoke-test `/api/ready` 200 does not prove any migration
+   was applied (it runs only `SELECT 1`, which touches no table).
+   Before the first migrate, run `npx prisma migrate status`
+   against the staging `DATABASE_URL` (read-only; see
+   `docs/backup-restore-runbook.md` §3) to learn exactly which
+   migrations are pending, and take a pre-migration backup
+   (`pg_dump --format=custom --no-owner`,
+   `docs/backup-restore-runbook.md` §1). The first migrate applies
+   whatever is pending at once, and there are no down migrations:
+   a dump taken now is the only rollback for a bad migration
+   (see §6).
+5. Set the service pre-deploy command to `npx prisma migrate deploy`.
+6. Deploy the tip of `integration/apitxt-member-otp`.
+7. Watch the build log: `prisma generate` must run, then `next build`
    must exit 0. A build failure is a code problem, not a reason to
    retry blindly — read the failing step first.
-6. Watch the pre-deploy log: `prisma migrate deploy` must report all
+8. Watch the pre-deploy log: `prisma migrate deploy` must report all
    18 migrations applied (or "No pending migrations"). See
    `docs/backup-restore-runbook.md` §3 if it fails.
-7. Run the smoke tests in §5. The deploy is not done until they pass.
+9. Run the smoke tests in §5. The deploy is not done until they pass.
 
 ## 4. Health and readiness endpoints (verified in code)
 
@@ -187,10 +229,18 @@ writing this runbook.
 - `public/manifest.webmanifest` exists (name `gym-saas`, standalone,
   theme/background `#050505`); `src/app/layout.tsx` links it, sets
   `themeColor #050505`, and declares `appleWebApp.capable`.
-- `public/icon.svg` is a hand-drawn placeholder (lime rounded square
-  with "G"). **Chrome installability still needs 192px and 512px PNG
-  icons** — none exist and none were downloaded. Do not claim the app
-  is installable until real PNG icons are added.
+- The 192px and 512px PNG icons now exist (Phase 14C Slice 2):
+  `public/icons/icon-192.png` (6,334 bytes) and
+  `public/icons/icon-512.png` (16,864 bytes), self-owned and
+  rasterized from the app's own `icon.svg` (black canvas, lime tile,
+  dark G, maskable-safe). The manifest lists them as `any` (192 and
+  512) and `maskable` (512), and the root layout sets the Apple
+  touch icon to the 192px PNG. The placeholder `public/icon.svg`
+  remains as the SVG fallback.
+- **Installability is still not claimed as verified end to end.**
+  The icons and manifest are in place, but no live install test has
+  been run against staging, so do not claim the app is installable
+  until one confirms it.
 - **No service worker exists.** Nothing is cached offline and no
   offline behaviour is implemented. Offline writes are **not**
   supported: payment confirmation, payment claims, membership

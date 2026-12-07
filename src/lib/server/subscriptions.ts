@@ -113,6 +113,30 @@ export function isInOfferWindow(
   return remaining !== null && remaining <= TRIAL_OFFER_WINDOW_MS;
 }
 
+/**
+ * Whether the final-48-hour offer prompt should be shown: the trial is
+ * live and inside its final 48 hours, the viewer is the gym's owner,
+ * no offer is pending or approved, and the owner has not dismissed the
+ * prompt. Dismissal is sticky — a dismissed prompt stays hidden on
+ * every surface that renders it, not just the page the dismiss button
+ * lives on — and accepting nothing about the offer itself changes here.
+ */
+export function shouldShowOfferPrompt(
+  subscription:
+    | (SubscriptionWindow & { offerPromptDismissedAt?: Date | null })
+    | null,
+  offers: { status: string }[],
+  isOwner: boolean,
+  now: Date,
+): boolean {
+  if (!isOwner) return false;
+  if (subscription?.offerPromptDismissedAt) return false;
+  if (!isInOfferWindow(subscription, now)) return false;
+  return !offers.some(
+    (offer) => offer.status === "REQUESTED" || offer.status === "APPROVED",
+  );
+}
+
 export async function getOrganizationSubscription(
   organizationId: string,
 ): Promise<OrganizationSubscription | null> {

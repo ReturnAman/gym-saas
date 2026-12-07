@@ -476,7 +476,24 @@ describe("payments derivation (list & detail)", () => {
 
 describe("updateMember", () => {  const UPDATE = { name: "Rahul S", phoneNumber: "9000000001" };
 
+  // The update runs inside db.$transaction: the mock transaction hands
+  // the callback a fake tx whose member methods are the shared mocks
+  // (so the assertions below still observe the calls), whose
+  // $queryRaw returns the pre-check scope's locked OWNER row, and whose
+  // subscription read is a live trial. Lock ordering against a
+  // concurrent demotion is covered on a real database, not here.
+  function mockSuccessfulUpdate() {
+    mockTransaction.mockImplementation(async (cb: never) =>
+      (cb as (tx: unknown) => Promise<unknown>)({
+        organizationSubscription: { findUnique: async () => ({ suspendedAt: null, paidThroughAt: null, trialEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60_000) }) },
+        $queryRaw: async () => [{ organizationId: ORG_ID, role: "OWNER" }],
+        member: { findFirst: mockMemberFindFirst, findMany: mockMemberFindMany, update: mockMemberUpdate },
+      }),
+    );
+  }
+
   function mockExistingMember() {
+    mockSuccessfulUpdate();
     mockMemberFindFirst.mockResolvedValue({ id: MEMBER_ID });
     mockMemberFindMany.mockResolvedValue([]);
     mockMemberUpdate.mockResolvedValue({ id: MEMBER_ID });
@@ -503,6 +520,7 @@ describe("updateMember", () => {  const UPDATE = { name: "Rahul S", phoneNumber:
   );
 
   it("throws MemberNotFoundError for a missing or cross-org member", async () => {
+    mockSuccessfulUpdate();
     mockMemberFindFirst.mockResolvedValue(null);
     await expect(updateMember(USER_ID, MEMBER_ID, UPDATE)).rejects.toBeInstanceOf(
       MemberNotFoundError,

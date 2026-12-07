@@ -17,8 +17,10 @@ import {
   OtpRateLimitError,
   OtpVerificationError,
   issueChallenge,
+  maybeCleanupExpiredOtpChallenges,
   verifyChallenge,
 } from "./otp-service";
+import { checkOtpRequestIpLimit } from "./rate-limit";
 
 /**
  * MemberAuth — the application-facing member OTP facade
@@ -71,13 +73,52 @@ export async function requestMemberOtp(input: {
   organizationId: string;
   phoneNumber: string;
   intent?: string;
+  /**
+   * HMAC bucket key for the caller's IP (client-ip.ts), or null when
+   * the request has no trustworthy IP dimension. Never a raw address.
+   */
+  ipKeyHash?: string | null;
 }): Promise<{ challengeId: string }> {
   // Authoritative phone validation (canonical 10-digit format). Throws
   // MemberValidationError on malformed input — a shape error, safe to
   // surface as a validation response.
   const phoneNumber = validatePhoneNumber(input.phoneNumber);
 
-  if (input.intent !== "join") {
+  // Per-IP abuse ceiling (Phase M3a, rate-limit.ts). Counting happens
+  // for every validated request, eligible or not. In shadow mode this
+  // only counts; in enforce mode an exceedance folds into the exact
+  // same synthetic response as ineligibility and rate limiting, so the
+  // three outcomes remain indistinguishable.
+  if (input.ipKeyHash) {
+    const ipOutcome = await checkOtpRequestIpLimit(input.ipKeyHash);
+    if (ipOutcome === "exceeded") {
+      return { challengeId: randomUUID() };
+    }
+  }
+
+  // Opportunistic expired-challenge cleanup (otp-service.ts): at most
+  // one attempt per hour per process, never throws, never blocks
+  // issuance — it rides this request the way bucket cleanup rides the
+  // IP check above.
+  await maybeCleanupExpiredOtpChallenges();
+
+  if (input.intent === "join") {
+    // A join-intent request for a gym that does not exist must not
+    // reach issuance: the provider send happens before the challenge
+    // insert inside issueChallenge, so without this check a bogus
+    // organization id would dispatch (and be charged for) a real SMS
+    // and then fail the challenge insert on the organization foreign
+    // key, surfacing a 500. A missing gym folds into the same
+    // synthetic response as ineligibility — it reveals nothing, since
+    // a join link for a real gym is public by design.
+    const organization = await db.organization.findUnique({
+      where: { id: input.organizationId },
+      select: { id: true },
+    });
+    if (!organization) {
+      return { challengeId: randomUUID() };
+    }
+  } else {
     const member = await db.member.findFirst({
       where: { organizationId: input.organizationId, phoneNumber },
       select: { id: true },
@@ -113,9 +154,9 @@ export async function verifyMemberOtp(input: {
   challengeId: string;
   otp: string;
 }): Promise<{ verified: true }> {
-  // A well-formed code is exactly 6 digits (2Factor AUTOGEN). Anything else
-  // cannot be the issued code: fail generically without consuming an
-  // attempt or calling the provider.
+  // A well-formed code is exactly 6 digits (the application-generated
+  // OTP contract). Anything else cannot be the issued code: fail
+  // generically without consuming an attempt or touching the challenge.
   const otp = input.otp.trim();
   if (!/^[0-9]{6}$/.test(otp)) {
     throw new OtpVerificationError();

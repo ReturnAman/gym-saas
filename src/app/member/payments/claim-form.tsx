@@ -5,6 +5,8 @@ import { useState } from "react";
 
 import { PAYMENT_METHOD_LABELS, PAYMENT_METHODS } from "@/lib/members";
 
+import shellStyles from "../member-shell.module.css";
+
 /**
  * "Tell the gym you paid" form for /member/payments.
  *
@@ -106,7 +108,11 @@ export function ClaimForm() {
         />
       </p>
       <p>
-        <button type="submit" disabled={pending}>
+        <button
+          type="submit"
+          disabled={pending}
+          className={shellStyles.primaryAction}
+        >
           {pending ? "Sending…" : "Tell the gym I paid"}
         </button>
       </p>

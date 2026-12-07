@@ -15,11 +15,13 @@ import {
 import { createOrganizationWithSubscription } from "@/lib/server/organizations";
 import {
   acceptSaasOffer,
+  dismissOfferPrompt,
   extendTrial,
   reactivateOrganization,
   recordSaasPaymentAndActivate,
   requestSaasOffer,
   reviewOffer,
+  SaasOfferAuthorizationError,
   suspendOrganization,
   type PlatformAdminContext,
 } from "@/lib/server/platform-admin";
@@ -119,6 +121,24 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
       return user;
     }
 
+    /**
+     * A gym member of the given role for an existing org. Used by the
+     * offer tests: request/accept/dismiss are OWNER-only at the service
+     * boundary, so the actor must hold a real membership — the
+     * platform-admin user (adminUserId) deliberately has none.
+     */
+    async function seedGymMember(
+      orgId: string,
+      tag: string,
+      role: "OWNER" | "ADMIN" | "STAFF",
+    ) {
+      const user = await seedUser(`saas-gym-${tag}-${suffix}`);
+      await db.organizationMembership.create({
+        data: { userId: user.id, organizationId: orgId, role },
+      });
+      return user.id;
+    }
+
     async function seedOrgWithSubscription(overrides: {
       trialEndsAt?: Date | null;
       paidThroughAt?: Date | null;
@@ -142,6 +162,25 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
         },
       });
       return { org, subscription };
+    }
+
+    /**
+     * A paid period that ends in the future at the moment the test runs.
+     * The old fixed calendar dates read EXPIRED once the period end
+     * passed, even though the payment logic is correct — so every test
+     * asserting ACTIVE after a payment failed from that date on.
+     * Dates are UTC calendar days, matching parseCalendarDate.
+     */
+    function paidPeriod() {
+      const start = new Date();
+      start.setUTCHours(0, 0, 0, 0);
+      const end = new Date(start.getTime() + 30 * 24 * 60 * 60_000);
+      const day = (date: Date) => date.toISOString().slice(0, 10);
+      return {
+        receivedAt: day(start),
+        periodStartAt: day(start),
+        periodEndAt: day(end),
+      };
     }
 
     beforeAll(async () => {
@@ -374,12 +413,11 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
 
     it("records a SaaS payment atomically with entitlement and audit, without touching member payments", async () => {
       const { org } = await seedOrgWithSubscription({});
+      const period = paidPeriod();
       const { payment, state } = await recordSaasPaymentAndActivate(admin, {
         organizationId: org.id,
         amount: "4999.50",
-        receivedAt: "2026-10-20",
-        periodStartAt: "2026-10-20",
-        periodEndAt: "2026-11-19",
+        ...period,
         reference: "UTR-TEST-1",
         notes: "test payment",
         idempotencyKey: `test-pay-${suffix}`,
@@ -390,7 +428,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
         where: { organizationId: org.id },
       });
       expect(subscription.paidThroughAt!.toISOString()).toBe(
-        "2026-11-19T00:00:00.000Z",
+        `${period.periodEndAt}T00:00:00.000Z`,
       );
       const audit = await db.auditLog.findFirst({
         where: {
@@ -405,9 +443,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
         recordSaasPaymentAndActivate(admin, {
           organizationId: org.id,
           amount: "10.999",
-          receivedAt: "2026-10-20",
-          periodStartAt: "2026-10-20",
-          periodEndAt: "2026-11-19",
+          ...paidPeriod(),
         }),
       ).rejects.toThrow();
       expect(
@@ -421,18 +457,14 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
         recordSaasPaymentAndActivate(admin, {
           organizationId: org.id,
           amount: "100.00",
-          receivedAt: "2026-10-20",
-          periodStartAt: "2026-10-20",
-          periodEndAt: "2026-11-19",
+          ...paidPeriod(),
         }),
       ).rejects.toThrow("Idempotency key is required");
       await expect(
         recordSaasPaymentAndActivate(admin, {
           organizationId: org.id,
           amount: "100.00",
-          receivedAt: "2026-10-20",
-          periodStartAt: "2026-10-20",
-          periodEndAt: "2026-11-19",
+          ...paidPeriod(),
           idempotencyKey: "",
         }),
       ).rejects.toThrow("Idempotency key is required");
@@ -481,9 +513,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
         payment: {
           organizationId: bareOrg.id,
           amount: "3000",
-          receivedAt: "2026-10-20",
-          periodStartAt: "2026-10-20",
-          periodEndAt: "2026-11-19",
+          ...paidPeriod(),
           idempotencyKey: `test-reactivate-${suffix}`,
         },
       });
@@ -500,9 +530,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
       const payload = {
         organizationId: org.id,
         amount: "3000",
-        receivedAt: "2026-10-20",
-        periodStartAt: "2026-10-20",
-        periodEndAt: "2026-11-19",
+        ...paidPeriod(),
         idempotencyKey: token,
       };
       const first = await reactivateOrganization(admin, {
@@ -535,9 +563,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
         payment: {
           organizationId: org.id,
           amount: "3000",
-          receivedAt: "2026-10-20",
-          periodStartAt: "2026-10-20",
-          periodEndAt: "2026-11-19",
+          ...paidPeriod(),
           idempotencyKey: token,
         },
       });
@@ -552,9 +578,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
           payment: {
             organizationId: org.id,
             amount: "4000",
-            receivedAt: "2026-10-20",
-            periodStartAt: "2026-10-20",
-            periodEndAt: "2026-11-19",
+            ...paidPeriod(),
             idempotencyKey: token,
           },
         }),
@@ -577,9 +601,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
       const token = `test-reactivate-crossorg-${suffix}`;
       const payload = {
         amount: "3000",
-        receivedAt: "2026-10-20",
-        periodStartAt: "2026-10-20",
-        periodEndAt: "2026-11-19",
+        ...paidPeriod(),
         idempotencyKey: token,
       };
       await reactivateOrganization(admin, {
@@ -617,9 +639,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
       const payload = {
         organizationId: org.id,
         amount: "3000",
-        receivedAt: "2026-10-20",
-        periodStartAt: "2026-10-20",
-        periodEndAt: "2026-11-19",
+        ...paidPeriod(),
         idempotencyKey: `test-reactivate-stale-${suffix}`,
       };
       await reactivateOrganization(admin, {
@@ -656,9 +676,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
       const payload = {
         organizationId: org.id,
         amount: "3000",
-        receivedAt: "2026-10-20",
-        periodStartAt: "2026-10-20",
-        periodEndAt: "2026-11-19",
+        ...paidPeriod(),
         idempotencyKey: `test-reactivate-race-${suffix}`,
       };
       const [first, second] = await Promise.all([
@@ -694,9 +712,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
       const token = `test-reactivate-xgym-${suffix}`;
       const payload = {
         amount: "3000",
-        receivedAt: "2026-10-20",
-        periodStartAt: "2026-10-20",
-        periodEndAt: "2026-11-19",
+        ...paidPeriod(),
         idempotencyKey: token,
       };
       // Both attempts carry the same token: the token lock serializes
@@ -769,9 +785,13 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
       const { org } = await seedOrgWithSubscription({
         trialEndsAt: new Date(Date.now() + 24 * 60 * 60_000),
       });
-      const first = await requestSaasOffer(org.id, adminUserId);
+      // Offer operations are OWNER-only at the service boundary, so
+      // the actor is the gym's OWNER — not the platform-admin user,
+      // who holds no membership (see the role test below).
+      const ownerUserId = await seedGymMember(org.id, "offer-owner", "OWNER");
+      const first = await requestSaasOffer(org.id, ownerUserId);
       expect(first.alreadyRequested).toBe(false);
-      const second = await requestSaasOffer(org.id, adminUserId);
+      const second = await requestSaasOffer(org.id, ownerUserId);
       expect(second.alreadyRequested).toBe(true);
       expect(second.offer.id).toBe(first.offer.id);
       expect(
@@ -798,19 +818,26 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
         offerId: first.offer.id,
         decision: "APPROVED",
         discountPercent: "10",
-        offerExpiresAt: "2026-12-01",
+        offerExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60_000)
+          .toISOString()
+          .slice(0, 10),
         agreedAmount: "4499.55",
       });
       expect(approved.status).toBe("APPROVED");
       expect(approved.discountPercent).toBe(10);
-      const accepted = await acceptSaasOffer(org.id, adminUserId, approved.id);
+      const accepted = await acceptSaasOffer(org.id, ownerUserId, approved.id);
       expect(accepted.status).toBe("ACCEPTED");
 
       const { org: earlyOrg } = await seedOrgWithSubscription({
         trialEndsAt: new Date(Date.now() + 5 * 24 * 60 * 60_000),
       });
+      const earlyOwnerUserId = await seedGymMember(
+        earlyOrg.id,
+        "offer-early-owner",
+        "OWNER",
+      );
       await expect(
-        requestSaasOffer(earlyOrg.id, adminUserId),
+        requestSaasOffer(earlyOrg.id, earlyOwnerUserId),
       ).rejects.toThrow("final 48 hours");
     });
 
@@ -819,14 +846,115 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "true")(
         trialEndsAt: new Date(Date.now() + 24 * 60 * 60_000),
         suspendedAt: new Date(),
       });
+      const ownerUserId = await seedGymMember(
+        org.id,
+        "offer-suspended-owner",
+        "OWNER",
+      );
       await expect(
-        requestSaasOffer(org.id, adminUserId),
+        requestSaasOffer(org.id, ownerUserId),
       ).rejects.toThrow("while the gym is suspended");
       expect(
         await db.saasOfferRequest.count({
           where: { organizationId: org.id },
         }),
       ).toBe(0);
+    });
+
+    it("offer operations require the gym OWNER at the service boundary", async () => {
+      const { org } = await seedOrgWithSubscription({
+        trialEndsAt: new Date(Date.now() + 24 * 60 * 60_000),
+      });
+      const ownerUserId = await seedGymMember(org.id, "role-owner", "OWNER");
+      const adminUserIdForGym = await seedGymMember(org.id, "role-admin", "ADMIN");
+      const staffUserId = await seedGymMember(org.id, "role-staff", "STAFF");
+      const { org: otherOrg } = await seedOrgWithSubscription({
+        trialEndsAt: new Date(Date.now() + 24 * 60 * 60_000),
+      });
+      const otherOwnerUserId = await seedGymMember(
+        otherOrg.id,
+        "role-other-owner",
+        "OWNER",
+      );
+
+      async function offerCount() {
+        return db.saasOfferRequest.count({
+          where: { organizationId: org.id },
+        });
+      }
+
+      // Request: STAFF and ADMIN are not the gym OWNER, the platform
+      // administrator holds no gym membership at all, and another
+      // gym's OWNER is not this gym's OWNER. None of them may request.
+      await expect(
+        requestSaasOffer(org.id, staffUserId),
+      ).rejects.toBeInstanceOf(SaasOfferAuthorizationError);
+      await expect(
+        requestSaasOffer(org.id, adminUserIdForGym),
+      ).rejects.toBeInstanceOf(SaasOfferAuthorizationError);
+      await expect(
+        requestSaasOffer(org.id, adminUserId),
+      ).rejects.toBeInstanceOf(SaasOfferAuthorizationError);
+      await expect(
+        requestSaasOffer(org.id, otherOwnerUserId),
+      ).rejects.toBeInstanceOf(SaasOfferAuthorizationError);
+      expect(await offerCount()).toBe(0);
+
+      // The OWNER can request; the platform admin then approves.
+      const { offer } = await requestSaasOffer(org.id, ownerUserId);
+      expect(await offerCount()).toBe(1);
+      const approved = await reviewOffer(admin, {
+        offerId: offer.id,
+        decision: "APPROVED",
+        discountPercent: "10",
+        offerExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60_000)
+          .toISOString()
+          .slice(0, 10),
+      });
+      expect(approved.status).toBe("APPROVED");
+
+      // Accept: same role boundary. A denied accept leaves the offer
+      // APPROVED for the next attempt.
+      await expect(
+        acceptSaasOffer(org.id, staffUserId, offer.id),
+      ).rejects.toBeInstanceOf(SaasOfferAuthorizationError);
+      await expect(
+        acceptSaasOffer(org.id, adminUserIdForGym, offer.id),
+      ).rejects.toBeInstanceOf(SaasOfferAuthorizationError);
+      await expect(
+        acceptSaasOffer(org.id, adminUserId, offer.id),
+      ).rejects.toBeInstanceOf(SaasOfferAuthorizationError);
+      await expect(
+        acceptSaasOffer(org.id, otherOwnerUserId, offer.id),
+      ).rejects.toBeInstanceOf(SaasOfferAuthorizationError);
+      expect(
+        (await db.saasOfferRequest.findUniqueOrThrow({ where: { id: offer.id } }))
+          .status,
+      ).toBe("APPROVED");
+      const accepted = await acceptSaasOffer(org.id, ownerUserId, offer.id);
+      expect(accepted.status).toBe("ACCEPTED");
+
+      // Dismiss: same role boundary; a denied dismiss leaves the
+      // prompt undismissed.
+      async function dismissedAt() {
+        const subscription = await db.organizationSubscription.findUniqueOrThrow({
+          where: { organizationId: org.id },
+        });
+        return subscription.offerPromptDismissedAt;
+      }
+      expect(await dismissedAt()).toBeNull();
+      await expect(
+        dismissOfferPrompt(org.id, staffUserId),
+      ).rejects.toBeInstanceOf(SaasOfferAuthorizationError);
+      await expect(
+        dismissOfferPrompt(org.id, adminUserIdForGym),
+      ).rejects.toBeInstanceOf(SaasOfferAuthorizationError);
+      await expect(
+        dismissOfferPrompt(org.id, adminUserId),
+      ).rejects.toBeInstanceOf(SaasOfferAuthorizationError);
+      expect(await dismissedAt()).toBeNull();
+      await dismissOfferPrompt(org.id, ownerUserId);
+      expect(await dismissedAt()).not.toBeNull();
     });
   },
 );

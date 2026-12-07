@@ -207,6 +207,31 @@
   margin: 0 0 0.75rem;
 }
 
+/* --- Manual check-in search (same language as the members toolbar) --- */
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.searchInput {
+  font: inherit;
+  color: inherit;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid light-dark(#d4d4d4, #525252);
+  border-radius: 0.375rem;
+  background: transparent;
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.searchInput:focus-visible {
+  outline: 2px solid light-dark(#1a1a1a, #e8e8e8);
+  outline-offset: 1px;
+}
+
 /* --- Gym QR poster --- */
 
 .poster {

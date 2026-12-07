@@ -55,7 +55,7 @@ export async function dismissOfferPromptAction(): Promise<void> {
   if (!hasRole(membership, "OWNER")) {
     noticeRedirect("Only the gym owner can dismiss the offer prompt.");
   }
-  await dismissOfferPrompt(membership.organizationId);
+  await dismissOfferPrompt(membership.organizationId, user.id);
   redirect("/app/org");
 }
 

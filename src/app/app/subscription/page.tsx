@@ -2,6 +2,7 @@ import { requireOrganizationContext } from "@/lib/server/authorization";
 import {
   getOwnerSubscriptionView,
   isInOfferWindow,
+  shouldShowOfferPrompt,
   trialRemainingMs,
   type EffectiveSubscriptionState,
 } from "@/lib/server/subscriptions";
@@ -185,7 +186,7 @@ export default async function SubscriptionPage({
           )}
         </>
       )}
-      {!pendingOffer && !approvedOffer && inOfferWindow && isOwner && (
+      {!pendingOffer && !approvedOffer && shouldShowOfferPrompt(subscription, offers, isOwner, now) && (
         <>
           <p>
             Like how things are running? Let&apos;s help you keep going.

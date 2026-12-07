@@ -16,6 +16,7 @@ build/
 out/
 .next/
 .nuxt/
+tsconfig.tsbuildinfo
 
 # Next.js
 next-env.d.ts

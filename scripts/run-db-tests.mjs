@@ -64,6 +64,24 @@ try {
       vitestCli,
       "run",
       ...SUITES,
+      // Serial execution is REQUIRED, not a performance choice.
+      // payments-reversal-db.test.ts installs database-global BEFORE
+      // INSERT triggers (on audit_logs and payment_reversals) that raise
+      // forced failures, then drops them in a finally block. While a
+      // trigger is installed, ANY insert into that table — including an
+      // audit write from another test file running concurrently — fails
+      // with P0001. Vitest runs files in parallel by default, so a
+      // victim file's write can land in that window (this failed CI's
+      // db-tests and db-upgrade on staff-tenant-integrity's revoke
+      // test, which writes a STAFF_ACCESS_REVOKED audit event). With
+      // one worker, files run one at a time and the trigger window can
+      // never overlap another file's writes. Do not remove this flag
+      // without first scoping those triggers to the test's own rows.
+      // Both CI database jobs (db-tests directly, db-upgrade via
+      // run-upgrade-test.mjs stage 6) run through this runner, so this
+      // single flag protects both. The ordinary unit suite (npm test)
+      // does not use this runner and stays parallel.
+      "--maxWorkers=1",
       "--reporter=default",
       "--reporter=json",
       `--outputFile=${resultsFile}`,
